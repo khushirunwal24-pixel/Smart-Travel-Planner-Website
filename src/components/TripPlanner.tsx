@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Sparkles,
   MapPin,
@@ -59,9 +59,13 @@ import {
   AttractionDiscoveryResult,
   FeedbackAction,
 } from '../services/aiPlannerService';
-import { createTrip, saveItinerary } from '../services/tripService';
+import { createTrip, updateTrip, saveItinerary } from '../services/tripService';
 import { useAuth } from '../context/AuthContext';
 import { formatINR } from '../utils/currency';
+
+function normalizePrimaryCity(dest: string): string {
+  return (dest || '').split(',')[0].trim().toLowerCase();
+}
 
 interface TripPlannerProps {
   prefill?: {
@@ -70,8 +74,13 @@ interface TripPlannerProps {
     startDate?: string;
     endDate?: string;
     travelers?: number;
+    _key?: number;
   };
+  activeTrip?: Trip | null;
+  activeItinerary?: Itinerary | null;
+  trips?: Trip[];
   onTripCreated?: (trip: Trip, itinerary: Itinerary) => void;
+  onTripSynced?: (trip: Trip, itinerary?: Itinerary | null) => void;
   onViewOnMap?: (trip: Trip, itinerary: Itinerary, focusedSpot?: TripLocationItem) => void;
   onShowToast: (type: 'success' | 'error' | 'info', title: string, message: string) => void;
 }
@@ -120,31 +129,58 @@ const CATEGORY_BADGE_STYLES: Record<string, string> = {
 
 export const TripPlanner: React.FC<TripPlannerProps> = ({
   prefill,
+  activeTrip,
+  activeItinerary,
+  trips = [],
   onTripCreated,
+  onTripSynced,
   onViewOnMap,
   onShowToast,
 }) => {
   const { user, isGuest } = useAuth();
   const userId = user?.uid || 'guest_traveler_101';
 
-  // Form State
-  const [destination, setDestination] = useState(prefill?.destination || 'Jaipur');
-  const [startLocation, setStartLocation] = useState(prefill?.startLocation || 'New Delhi');
+  const defaultStart = new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
+  const defaultEnd = new Date(Date.now() + 17 * 86400000).toISOString().split('T')[0];
+
+  // Form State (initialize from activeTrip unless explicit prefill._key was requested)
+  const usePrefillInit = Boolean(prefill?._key);
+  const initialTrip = !usePrefillInit ? activeTrip : null;
+
+  const [sessionTripId, setSessionTripId] = useState<string | null>(initialTrip?.id || null);
+  const [destination, setDestination] = useState(
+    (usePrefillInit ? prefill?.destination : initialTrip?.destination || prefill?.destination) ||
+      'Jaipur'
+  );
+  const [startLocation, setStartLocation] = useState(
+    (usePrefillInit ? prefill?.startLocation : initialTrip?.startLocation || prefill?.startLocation) ||
+      'New Delhi'
+  );
   const [startDate, setStartDate] = useState(
-    prefill?.startDate || new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0]
+    (usePrefillInit ? prefill?.startDate : initialTrip?.startDate || prefill?.startDate) ||
+      defaultStart
   );
   const [endDate, setEndDate] = useState(
-    prefill?.endDate || new Date(Date.now() + 17 * 86400000).toISOString().split('T')[0]
+    (usePrefillInit ? prefill?.endDate : initialTrip?.endDate || prefill?.endDate) || defaultEnd
   );
-  const [travelers, setTravelers] = useState(prefill?.travelers || 2);
-  const [budget, setBudget] = useState(25000);
-  const [selectedPreferences, setSelectedPreferences] = useState<string[]>([
-    'Historical',
-    'Culture',
-    'Food & Gastronomy',
-  ]);
-  const [travelMode, setTravelMode] = useState<'flight' | 'train' | 'bus' | 'car'>('train');
-  const [accommodation, setAccommodation] = useState('Boutique Hotel');
+  const [travelers, setTravelers] = useState(
+    (usePrefillInit ? prefill?.travelers : initialTrip?.travelers || prefill?.travelers) || 2
+  );
+  const [budget, setBudget] = useState(initialTrip?.budget || 25000);
+  const [selectedPreferences, setSelectedPreferences] = useState<string[]>(
+    initialTrip?.travelPreferences
+      ? initialTrip.travelPreferences
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : ['Historical', 'Culture', 'Food & Gastronomy']
+  );
+  const [travelMode, setTravelMode] = useState<'flight' | 'train' | 'bus' | 'car'>(
+    initialTrip?.travelMode || 'train'
+  );
+  const [accommodation, setAccommodation] = useState(
+    initialTrip?.accommodation || 'Boutique Hotel'
+  );
 
   // Search Radius & Endpoint Configuration State
   const [showAdvancedConfig, setShowAdvancedConfig] = useState(false);
@@ -162,7 +198,15 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   const [selectedAttractionIds, setSelectedAttractionIds] = useState<Set<string>>(new Set());
   const [attractionSearch, setAttractionSearch] = useState('');
   const [attractionCategoryFilter, setAttractionCategoryFilter] = useState<string>('All');
-  const [viewMode, setViewMode] = useState<'select' | 'itinerary'>('select');
+  const [viewMode, setViewMode] = useState<'select' | 'itinerary'>(
+    !usePrefillInit &&
+      activeItinerary &&
+      initialTrip &&
+      activeItinerary.tripId === initialTrip.id &&
+      activeItinerary.days.length > 0
+      ? 'itinerary'
+      : 'select'
+  );
   const [feedbackByPlace, setFeedbackByPlace] = useState<Record<string, FeedbackAction>>({});
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
 
@@ -170,7 +214,15 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingStage, setLoadingStage] = useState<string>('');
   const [planResult, setPlanResult] = useState<ItineraryGenerationResponse | null>(null);
-  const [generatedDays, setGeneratedDays] = useState<DayItinerary[] | null>(null);
+  const [generatedDays, setGeneratedDays] = useState<DayItinerary[] | null>(
+    !usePrefillInit &&
+      activeItinerary &&
+      initialTrip &&
+      activeItinerary.tripId === initialTrip.id &&
+      activeItinerary.days.length > 0
+      ? activeItinerary.days
+      : null
+  );
   const [plannerError, setPlannerError] = useState<{
     message: string;
     code: string;
@@ -187,17 +239,59 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     spot: TripLocationItem;
   } | null>(null);
 
-  // Sync prefill props if updated externally
+  const lastPrefillKeyRef = useRef<number | undefined>(prefill?._key);
+  const lastHydratedTripIdRef = useRef<string | null>(initialTrip?.id || null);
+
+  // Reset form for a fresh trip when LandingPage triggers a new prefill._key
   useEffect(() => {
-    if (prefill?.destination) {
-      setDestination(prefill.destination);
+    if (prefill?._key && prefill._key !== lastPrefillKeyRef.current) {
+      lastPrefillKeyRef.current = prefill._key;
+      setSessionTripId(null);
+      if (prefill.destination) setDestination(prefill.destination);
+      if (prefill.startLocation) setStartLocation(prefill.startLocation);
+      if (prefill.startDate) setStartDate(prefill.startDate);
+      if (prefill.endDate) setEndDate(prefill.endDate);
+      if (prefill.travelers) setTravelers(prefill.travelers);
       setDestinationError(null);
+      setDiscoveryResult(null);
+      setPlanResult(null);
+      setGeneratedDays(null);
+      setViewMode('select');
     }
-    if (prefill?.startLocation) setStartLocation(prefill.startLocation);
-    if (prefill?.startDate) setStartDate(prefill.startDate);
-    if (prefill?.endDate) setEndDate(prefill.endDate);
-    if (prefill?.travelers) setTravelers(prefill.travelers);
   }, [prefill]);
+
+  // Hydrate form when shared activeTrip changes externally (e.g., switched in BudgetManager/Dashboard)
+  useEffect(() => {
+    if (!activeTrip) return;
+    if (activeTrip.id === lastHydratedTripIdRef.current) return;
+    lastHydratedTripIdRef.current = activeTrip.id;
+    setSessionTripId(activeTrip.id);
+    setDestination(activeTrip.destination);
+    setStartLocation(activeTrip.startLocation || '');
+    setStartDate(activeTrip.startDate);
+    setEndDate(activeTrip.endDate);
+    setTravelers(activeTrip.travelers);
+    setBudget(activeTrip.budget);
+    setTravelMode(activeTrip.travelMode || 'train');
+    setAccommodation(activeTrip.accommodation || 'Boutique Hotel');
+    if (activeTrip.travelPreferences) {
+      setSelectedPreferences(
+        activeTrip.travelPreferences
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    }
+    setDestinationError(null);
+    if (activeItinerary && activeItinerary.tripId === activeTrip.id && activeItinerary.days.length > 0) {
+      setGeneratedDays(activeItinerary.days);
+      setViewMode('itinerary');
+    } else {
+      setGeneratedDays(null);
+      setPlanResult(null);
+      setViewMode('select');
+    }
+  }, [activeTrip, activeItinerary]);
 
   // Load default backend API endpoints
   useEffect(() => {
@@ -291,6 +385,19 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
       const defaultSelectCount = Math.min(result.attractions.length, Math.max(4, tripDaysCount * 3));
       const initialIds = new Set(result.attractions.slice(0, defaultSelectCount).map((a) => a.id));
       setSelectedAttractionIds(initialIds);
+
+      // Immediately persist & synchronize the selected/discovered trip across Budget Management & Route Map
+      try {
+        await persistAndSyncTrip({
+          destDisplay: result.destinationInfo.displayName || validation.cleaned,
+          destName: result.destinationInfo.name || validation.cleaned,
+          days: null,
+          plan: null,
+          discovered: result.attractions,
+        });
+      } catch (syncErr) {
+        console.warn('Trip sync after discovery notice:', syncErr);
+      }
 
       onShowToast(
         'success',
@@ -436,6 +543,20 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
       setPlanResult(result);
       setGeneratedDays(result.itinerary);
       setViewMode('itinerary');
+
+      // Persist trip + generated itinerary so Budget Management & Route Map stay synchronized
+      try {
+        await persistAndSyncTrip({
+          destDisplay: result.destinationInfo?.displayName || destination.trim(),
+          destName: result.destinationInfo?.name || destination.trim(),
+          days: result.itinerary,
+          plan: result,
+          discovered: result.discoveredAttractions || discoveryResult.attractions,
+        });
+      } catch (syncErr) {
+        console.warn('Trip sync after generation notice:', syncErr);
+      }
+
       onShowToast(
         'success',
         'Itinerary Generated',
@@ -449,15 +570,105 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     }
   };
 
-  const buildCurrentTripObject = (id = 'temp_trip'): Trip => ({
+  /**
+   * Shared persistence helper: updates the active session trip if its primary destination city
+   * matches, or creates a brand-new separate trip (e.g. Jodhpur vs Paris) so budgets never mix.
+   */
+  const persistAndSyncTrip = async (opts?: {
+    destDisplay?: string;
+    destName?: string;
+    days?: DayItinerary[] | null;
+    plan?: ItineraryGenerationResponse | null;
+    discovered?: DiscoveredAttraction[];
+    forceCreateNew?: boolean;
+  }): Promise<{ trip: Trip; itinerary: Itinerary | null }> => {
+    const rawDest = (opts?.destDisplay || destination).trim();
+    const validation = validateDestinationInput(rawDest);
+    const destDisplay = validation.cleaned || rawDest;
+    const shortName =
+      opts?.destName ||
+      opts?.plan?.destinationInfo?.name ||
+      discoveryResult?.destinationInfo?.name ||
+      destDisplay.split(',')[0].trim();
+
+    const payload = {
+      title: `${shortName} Exploration`,
+      startLocation: startLocation.trim() || 'Not specified',
+      destination: destDisplay,
+      startDate,
+      endDate,
+      travelers: Math.max(1, Number(travelers) || 1),
+      budget: Math.max(0, Number(budget) || 0),
+      travelPreferences: selectedPreferences.join(', '),
+      travelMode,
+      accommodation,
+      status: 'planning' as const,
+    };
+
+    const existingSessionTrip =
+      !opts?.forceCreateNew && sessionTripId
+        ? trips.find((t) => t.id === sessionTripId) ||
+          (activeTrip?.id === sessionTripId ? activeTrip : undefined)
+        : undefined;
+
+    const samePrimaryCity =
+      existingSessionTrip &&
+      normalizePrimaryCity(existingSessionTrip.destination) === normalizePrimaryCity(destDisplay);
+
+    let savedTrip: Trip;
+    if (existingSessionTrip && samePrimaryCity) {
+      const updated = await updateTrip(existingSessionTrip.id, payload, isGuest, userId);
+      savedTrip = updated || {
+        ...existingSessionTrip,
+        ...payload,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      savedTrip = await createTrip(
+        {
+          userId,
+          ...payload,
+        },
+        isGuest
+      );
+    }
+
+    lastHydratedTripIdRef.current = savedTrip.id;
+    setSessionTripId(savedTrip.id);
+
+    const daysToSave = opts?.days !== undefined ? opts.days : generatedDays;
+    let savedItinerary: Itinerary | null = null;
+    if (daysToSave && daysToSave.length > 0) {
+      savedItinerary = await saveItinerary(
+        savedTrip.id,
+        userId,
+        destDisplay,
+        daysToSave,
+        isGuest,
+        {
+          discoveredAttractions:
+            opts?.discovered ||
+            opts?.plan?.discoveredAttractions ||
+            planResult?.discoveredAttractions ||
+            discoveryResult?.attractions,
+          budgetSummary: opts?.plan?.budgetSummary || planResult?.budgetSummary,
+        }
+      );
+    }
+
+    onTripSynced?.(savedTrip, savedItinerary);
+    return { trip: savedTrip, itinerary: savedItinerary };
+  };
+
+  const buildCurrentTripObject = (id = sessionTripId || 'temp_trip'): Trip => ({
     id,
     userId,
     title: `${
       planResult?.destinationInfo?.name ||
       discoveryResult?.destinationInfo?.name ||
-      destination.trim()
+      destination.split(',')[0].trim()
     } Exploration`,
-    startLocation: startLocation.trim(),
+    startLocation: startLocation.trim() || 'Not specified',
     destination:
       planResult?.destinationInfo?.displayName ||
       discoveryResult?.destinationInfo?.displayName ||
@@ -474,7 +685,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     updatedAt: new Date().toISOString(),
   });
 
-  const buildCurrentItineraryObject = (tripId = 'temp_trip'): Itinerary => ({
+  const buildCurrentItineraryObject = (tripId = sessionTripId || 'temp_trip'): Itinerary => ({
     id: `itinerary_${tripId}`,
     tripId,
     userId,
@@ -490,49 +701,88 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
     updatedAt: new Date().toISOString(),
   });
 
+  const handleSaveTripParametersOnly = async () => {
+    const validation = validateDestinationInput(destination);
+    if (!validation.valid || !validation.cleaned) {
+      const errorMsg =
+        validation.error ||
+        'Destination cannot be empty. Please enter a city name such as Jodhpur, Jaipur, or Delhi.';
+      setDestinationError(errorMsg);
+      onShowToast('error', 'Destination Required', errorMsg);
+      return;
+    }
+    try {
+      const { trip, itinerary } = await persistAndSyncTrip({
+        destDisplay: validation.cleaned,
+      });
+      onShowToast(
+        'success',
+        'Trip Synced',
+        `${trip.destination} (${formatINR(trip.budget)}) is now active across Budget Management & Route Map.`
+      );
+      if (itinerary) {
+        onTripCreated?.(trip, itinerary);
+      }
+    } catch {
+      onShowToast('error', 'Save Error', 'Could not save trip details.');
+    }
+  };
+
+  const handleStartNewTripForm = () => {
+    setSessionTripId(null);
+    lastHydratedTripIdRef.current = null;
+    setDestination('');
+    setStartLocation('');
+    setBudget(25000);
+    setTravelers(2);
+    setDiscoveryResult(null);
+    setPlanResult(null);
+    setGeneratedDays(null);
+    setViewMode('select');
+    setDestinationError(null);
+    setPlannerError(null);
+  };
+
   const handleSaveTrip = async () => {
     if (!generatedDays || generatedDays.length === 0) return;
 
     try {
       const destDisplay = planResult?.destinationInfo?.displayName || destination.trim();
-      const trip = await createTrip(
-        {
-          userId,
-          title: `${planResult?.destinationInfo?.name || destination.trim()} Exploration`,
-          startLocation: startLocation.trim(),
-          destination: destDisplay,
-          startDate,
-          endDate,
-          travelers,
-          budget,
-          travelPreferences: selectedPreferences.join(', '),
-          travelMode,
-          accommodation,
-          status: 'planning',
-        },
-        isGuest
-      );
-
-      const itinerary = await saveItinerary(
-        trip.id,
-        userId,
+      const { trip, itinerary } = await persistAndSyncTrip({
         destDisplay,
-        generatedDays,
-        isGuest,
-        {
-          discoveredAttractions: planResult?.discoveredAttractions || discoveryResult?.attractions,
-          budgetSummary: planResult?.budgetSummary,
-        }
-      );
+        destName: planResult?.destinationInfo?.name || destination.split(',')[0].trim(),
+        days: generatedDays,
+        plan: planResult,
+      });
 
       onShowToast(
         'success',
         'Saved Successfully',
-        'Trip and selected-attractions itinerary saved to your profile.'
+        `${trip.title} and its itinerary are saved and synced with Budget Management.`
       );
-      onTripCreated?.(trip, itinerary);
+      if (itinerary) {
+        onTripCreated?.(trip, itinerary);
+      }
     } catch {
       onShowToast('error', 'Save Error', 'Could not save trip to Firestore.');
+    }
+  };
+
+  const handleOpenMapSynced = async (spot?: TripLocationItem) => {
+    if (!onViewOnMap) return;
+    try {
+      const { trip, itinerary } = await persistAndSyncTrip({
+        destDisplay: planResult?.destinationInfo?.displayName || destination.trim(),
+        days: generatedDays,
+        plan: planResult,
+      });
+      onViewOnMap(
+        trip,
+        itinerary || buildCurrentItineraryObject(trip.id),
+        spot
+      );
+    } catch {
+      onViewOnMap(buildCurrentTripObject(), buildCurrentItineraryObject(), spot);
     }
   };
 
@@ -591,11 +841,23 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Form (5 columns) */}
         <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-5">
-          <div className="pb-3 border-b border-slate-100 flex items-center justify-between">
+          <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
             <h3 className="text-base font-bold text-slate-900 font-heading">Trip Parameters</h3>
-            <span className="text-[11px] font-semibold text-blue-600 uppercase tracking-wider">
-              {discoveryResult ? 'Step 2: Select Places' : 'Step 1: Discover'}
-            </span>
+            <div className="flex items-center gap-2">
+              {sessionTripId && (
+                <button
+                  type="button"
+                  onClick={handleStartNewTripForm}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
+                  title="Start planning another separate trip"
+                >
+                  + New Trip
+                </button>
+              )}
+              <span className="text-[11px] font-semibold text-blue-600 uppercase tracking-wider">
+                {discoveryResult ? 'Step 2: Select Places' : 'Step 1: Discover'}
+              </span>
+            </div>
           </div>
 
           <form onSubmit={handleDiscoverSubmit} noValidate className="space-y-4">
@@ -870,6 +1132,17 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
                   <span>Discover Real Tourist Attractions</span>
                 </>
               )}
+            </button>
+
+            {/* Save & Sync Parameters Immediately (without requiring discovery first) */}
+            <button
+              type="button"
+              onClick={handleSaveTripParametersOnly}
+              disabled={isBusy}
+              className="w-full py-2.5 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-800 font-semibold text-xs border border-slate-200 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5 text-blue-600" />
+              <span>Save Trip Details to Budget &amp; Map</span>
             </button>
           </form>
         </div>
@@ -1389,9 +1662,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
 
                   {onViewOnMap && (
                     <button
-                      onClick={() =>
-                        onViewOnMap(buildCurrentTripObject(), buildCurrentItineraryObject())
-                      }
+                      onClick={() => void handleOpenMapSynced()}
                       className="p-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <MapIcon className="w-3.5 h-3.5 text-teal-600" />
@@ -1608,13 +1879,7 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
                                 {onViewOnMap && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      onViewOnMap(
-                                        buildCurrentTripObject(),
-                                        buildCurrentItineraryObject(),
-                                        spot
-                                      )
-                                    }
+                                    onClick={() => void handleOpenMapSynced(spot)}
                                     className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                                     title="Explore on Map"
                                   >

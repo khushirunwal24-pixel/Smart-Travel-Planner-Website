@@ -26,12 +26,14 @@ interface LandingProps {
     travelers?: number;
   }) => void;
   setActiveTab: (tab: string) => void;
+  onOpenWeather?: (destination: string) => void;
   onOpenSynopsis: () => void;
 }
 
 export const LandingPage: React.FC<LandingProps> = ({
   onStartPlanning,
   setActiveTab,
+  onOpenWeather,
   onOpenSynopsis,
 }) => {
   const [dest, setDest] = useState('');
@@ -378,7 +380,11 @@ export const LandingPage: React.FC<LandingProps> = ({
                   </button>
                   <button
                     onClick={() => {
-                      setActiveTab('weather');
+                      if (onOpenWeather) {
+                        onOpenWeather(dest.name);
+                      } else {
+                        setActiveTab('weather');
+                      }
                     }}
                     className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-colors flex items-center justify-center cursor-pointer"
                     title="View Weather"

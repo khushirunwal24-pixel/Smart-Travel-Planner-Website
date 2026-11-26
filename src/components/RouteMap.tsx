@@ -9,6 +9,7 @@ import {
   Car,
   Layers,
   Ticket,
+  CloudSun,
 } from 'lucide-react';
 import {
   Trip,
@@ -24,6 +25,7 @@ interface RouteMapProps {
   itinerary?: Itinerary | null;
   focusedSpot?: TripLocationItem | null;
   onSelectTrip?: () => void;
+  onOpenWeather?: () => void;
 }
 
 function escapeHtml(text: string): string {
@@ -40,6 +42,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
   itinerary,
   focusedSpot,
   onSelectTrip,
+  onOpenWeather,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -378,6 +381,16 @@ export const RouteMap: React.FC<RouteMapProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenWeather && (
+            <button
+              type="button"
+              onClick={onOpenWeather}
+              className="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <CloudSun className="w-3.5 h-3.5" />
+              <span>Weather Updates</span>
+            </button>
+          )}
           {itinerary?.discoveredAttractions && itinerary.discoveredAttractions.length > 0 && (
             <button
               type="button"
