@@ -13,7 +13,12 @@ import { ProjectSynopsisModal } from './components/ProjectSynopsisModal';
 import { AttributionModal } from './components/AttributionModal';
 import { ToastContainer } from './components/Toast';
 import { Trip, Itinerary, ToastMessage } from './types';
-import { getTrips, getItinerary } from './services/tripService';
+import {
+  getTrips,
+  getItinerary,
+  getSelectedTripId,
+  setSelectedTripId,
+} from './services/tripService';
 
 function AppContent() {
   const { user, isGuest } = useAuth();
@@ -22,7 +27,8 @@ function AppContent() {
   // Navigation tab state
   const [activeTab, setActiveTab] = useState<string>('landing');
 
-  // Active trip & itinerary for Map and Budget
+  // Single shared source of truth for all trips + active selected trip & itinerary
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
   const [activeItinerary, setActiveItinerary] = useState<Itinerary | null>(null);
   const [focusedMapSpot, setFocusedMapSpot] = useState<import('./types').TripLocationItem | null>(
@@ -36,11 +42,13 @@ function AppContent() {
     startDate?: string;
     endDate?: string;
     travelers?: number;
+    _key?: number;
   }>({
     destination: 'Udaipur',
     startLocation: 'Bilaspur',
     travelers: 2,
   });
+  const [weatherDestinationOverride, setWeatherDestinationOverride] = useState<string | null>(null);
 
   // Modals state
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -63,39 +71,102 @@ function AppContent() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Load initial active trip
+  // Load all user trips & restore last selected trip from persistent storage
   useEffect(() => {
-    async function loadDefaultTrip() {
+    let cancelled = false;
+    async function loadUserTrips() {
       try {
-        const trips = await getTrips(userId, isGuest);
-        if (trips.length > 0 && !activeTrip) {
-          setActiveTrip(trips[0]);
-          const it = await getItinerary(trips[0].id, userId, isGuest);
-          if (it) setActiveItinerary(it);
+        const loadedTrips = await getTrips(userId, isGuest);
+        if (cancelled) return;
+        setTrips(loadedTrips);
+
+        if (loadedTrips.length === 0) {
+          setActiveTrip(null);
+          setActiveItinerary(null);
+          return;
+        }
+
+        const savedSelectedId = getSelectedTripId(userId);
+        const restored =
+          (savedSelectedId && loadedTrips.find((t) => t.id === savedSelectedId)) ||
+          loadedTrips[0];
+
+        setActiveTrip(restored);
+        setSelectedTripId(userId, restored.id);
+
+        const it = await getItinerary(restored.id, userId, isGuest);
+        if (!cancelled) {
+          setActiveItinerary(it && it.tripId === restored.id ? it : null);
         }
       } catch (err) {
         console.warn('Initial trip load handled:', err);
       }
     }
-    loadDefaultTrip();
+    loadUserTrips();
+    return () => {
+      cancelled = true;
+    };
   }, [userId, isGuest]);
 
-  // When active trip changes, load its itinerary
+  // Keep activeItinerary synchronized whenever activeTrip changes
   useEffect(() => {
-    if (!activeTrip) return;
-    if (activeItinerary && activeItinerary.tripId === activeTrip.id && activeTrip.id === 'temp_trip') {
+    if (!activeTrip) {
+      setActiveItinerary(null);
       return;
     }
+
+    // Clear stale itinerary from any previous trip immediately
+    setActiveItinerary((prev) => (prev && prev.tripId === activeTrip.id ? prev : null));
+
+    if (activeTrip.id === 'temp_trip') return;
+
+    let cancelled = false;
     async function loadIt() {
       try {
         const it = await getItinerary(activeTrip!.id, userId, isGuest);
-        if (it) setActiveItinerary(it);
+        if (!cancelled) {
+          setActiveItinerary(it && it.tripId === activeTrip!.id ? it : null);
+        }
       } catch (err) {
         console.warn('Itinerary load handled:', err);
       }
     }
     loadIt();
-  }, [activeTrip, userId, isGuest]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTrip?.id, userId, isGuest]);
+
+  const handleSelectTrip = (trip: Trip | null) => {
+    setActiveTrip(trip);
+    setSelectedTripId(userId, trip ? trip.id : null);
+    setActiveItinerary((prev) => (trip && prev && prev.tripId === trip.id ? prev : null));
+  };
+
+  const handleTripSynced = (savedTrip: Trip, savedItinerary?: Itinerary | null) => {
+    setTrips((prev) => {
+      const others = prev.filter((t) => t.id !== savedTrip.id);
+      return [savedTrip, ...others];
+    });
+    setActiveTrip(savedTrip);
+    setSelectedTripId(userId, savedTrip.id);
+    if (savedItinerary !== undefined) {
+      setActiveItinerary(savedItinerary && savedItinerary.tripId === savedTrip.id ? savedItinerary : null);
+    }
+  };
+
+  const handleTripDeleted = (deletedTripId: string) => {
+    setTrips((prev) => {
+      const remaining = prev.filter((t) => t.id !== deletedTripId);
+      if (activeTrip?.id === deletedTripId) {
+        const nextTrip = remaining[0] || null;
+        setActiveTrip(nextTrip);
+        setSelectedTripId(userId, nextTrip ? nextTrip.id : null);
+        setActiveItinerary(null);
+      }
+      return remaining;
+    });
+  };
 
   const handleStartPlanning = (prefillData?: {
     destination?: string;
@@ -105,15 +176,14 @@ function AppContent() {
     travelers?: number;
   }) => {
     if (prefillData) {
-      setPlannerPrefill(prefillData);
+      setPlannerPrefill({ ...prefillData, _key: Date.now() });
     }
     setActiveTab('planner');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleTripCreated = (newTrip: Trip, newItinerary: Itinerary) => {
-    setActiveTrip(newTrip);
-    setActiveItinerary(newItinerary);
+    handleTripSynced(newTrip, newItinerary);
     showToast('success', 'Trip Plan Created', `${newTrip.title} has been saved.`);
   };
 
@@ -122,8 +192,7 @@ function AppContent() {
     itinerary: Itinerary,
     spot?: import('./types').TripLocationItem
   ) => {
-    setActiveTrip(trip);
-    setActiveItinerary(itinerary);
+    handleTripSynced(trip, itinerary);
     setFocusedMapSpot(spot || null);
     setActiveTab('map');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -131,7 +200,7 @@ function AppContent() {
 
   const handleDashboardNavigate = (tab: string, trip?: Trip) => {
     if (trip) {
-      setActiveTrip(trip);
+      handleSelectTrip(trip);
     }
     setFocusedMapSpot(null);
     setActiveTab(tab);
@@ -143,7 +212,12 @@ function AppContent() {
       {/* Navigation Bar */}
       <Navbar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={(tab) => {
+          if (tab !== 'weather') {
+            setWeatherDestinationOverride(null);
+          }
+          setActiveTab(tab);
+        }}
         onOpenAuth={(mode = 'login') => {
           setAuthMode(mode);
           setAuthModalOpen(true);
@@ -158,6 +232,11 @@ function AppContent() {
           <LandingPage
             onStartPlanning={handleStartPlanning}
             setActiveTab={setActiveTab}
+            onOpenWeather={(destination) => {
+              setWeatherDestinationOverride(destination);
+              setActiveTab('weather');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenSynopsis={() => setSynopsisModalOpen(true)}
           />
         )}
@@ -165,6 +244,7 @@ function AppContent() {
         {activeTab === 'dashboard' && (
           <Dashboard
             onNavigate={handleDashboardNavigate}
+            onTripDeleted={handleTripDeleted}
             onShowToast={showToast}
             onOpenSynopsis={() => setSynopsisModalOpen(true)}
           />
@@ -173,7 +253,11 @@ function AppContent() {
         {activeTab === 'planner' && (
           <TripPlanner
             prefill={plannerPrefill}
+            activeTrip={activeTrip}
+            activeItinerary={activeItinerary}
+            trips={trips}
             onTripCreated={handleTripCreated}
+            onTripSynced={handleTripSynced}
             onViewOnMap={handleViewOnMap}
             onShowToast={showToast}
           />
@@ -181,9 +265,12 @@ function AppContent() {
 
         {activeTab === 'budget' && (
           <BudgetManager
+            trips={trips}
             currentTrip={activeTrip}
             currentItinerary={activeItinerary}
-            onSelectTrip={(t) => setActiveTrip(t)}
+            onSelectTrip={(t) => handleSelectTrip(t)}
+            onTripUpdated={(updated) => handleTripSynced(updated)}
+            onNavigateToPlanner={() => setActiveTab('planner')}
             onShowToast={showToast}
           />
         )}
@@ -194,12 +281,33 @@ function AppContent() {
             itinerary={activeItinerary}
             focusedSpot={focusedMapSpot}
             onSelectTrip={() => setActiveTab('dashboard')}
+            onOpenWeather={() => {
+              setWeatherDestinationOverride(null);
+              setActiveTab('weather');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
         {activeTab === 'weather' && (
           <WeatherWidget
-            initialDestination={activeTrip?.destination || 'Udaipur'}
+            initialDestination={
+              weatherDestinationOverride ||
+              activeTrip?.destination ||
+              plannerPrefill?.destination ||
+              'Udaipur'
+            }
+            initialStartDate={
+              weatherDestinationOverride
+                ? ''
+                : activeTrip?.startDate || plannerPrefill?.startDate || ''
+            }
+            initialEndDate={
+              weatherDestinationOverride
+                ? ''
+                : activeTrip?.endDate || plannerPrefill?.endDate || ''
+            }
+            tripTitle={!weatherDestinationOverride ? activeTrip?.title : undefined}
           />
         )}
       </main>

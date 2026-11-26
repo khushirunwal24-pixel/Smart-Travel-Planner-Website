@@ -47,8 +47,9 @@ export async function fetchWikidataAttractions(
   const cached = wikidataCache.get(cacheKey);
   if (cached) return { candidates: cached };
 
+  // Lean direct P31 category match (omitting heavy OPTIONAL OSM joins) so Blazegraph responds quickly
   const buildQuery = (minSitelinks: number) => `
-SELECT ?place ?placeLabel ?placeDescription ?placeAltLabel ?coord ?sitelinks (SAMPLE(?typeLabel) AS ?primaryType) ?osmNode ?osmWay ?osmRel WHERE {
+SELECT DISTINCT ?place ?placeLabel ?placeDescription ?coord ?sitelinks ?typeLabel WHERE {
   SERVICE wikibase:around {
     ?place wdt:P625 ?coord .
     bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral .
@@ -56,28 +57,22 @@ SELECT ?place ?placeLabel ?placeDescription ?placeAltLabel ?coord ?sitelinks (SA
   }
   ?place wikibase:sitelinks ?sitelinks .
   FILTER(?sitelinks >= ${minSitelinks})
-  VALUES ?cat {
+  VALUES ?type {
     wd:Q570116 wd:Q33506 wd:Q23413 wd:Q16560 wd:Q57821 wd:Q839954
     wd:Q22698 wd:Q1107656 wd:Q44539 wd:Q1370598 wd:Q4989906
     wd:Q23397 wd:Q34038 wd:Q6017969 wd:Q9259 wd:Q1081138 wd:Q1802963 wd:Q1785071
     wd:Q32815 wd:Q16970 wd:Q24354 wd:Q207694 wd:Q43501 wd:Q160742
   }
   ?place wdt:P31 ?type .
-  { ?place wdt:P31 ?cat } UNION { ?type wdt:P279 ?cat }
   FILTER NOT EXISTS { ?place wdt:P31 wd:Q27686 }
   FILTER NOT EXISTS { ?place wdt:P31 wd:Q11707 }
-  OPTIONAL { ?place wdt:P11693 ?osmNode . }
-  OPTIONAL { ?place wdt:P10689 ?osmWay . }
-  OPTIONAL { ?place wdt:P402 ?osmRel . }
   SERVICE wikibase:label {
     bd:serviceParam wikibase:language "en" .
     ?place rdfs:label ?placeLabel .
     ?place schema:description ?placeDescription .
-    ?place skos:altLabel ?placeAltLabel .
     ?type rdfs:label ?typeLabel .
   }
 }
-GROUP BY ?place ?placeLabel ?placeDescription ?placeAltLabel ?coord ?sitelinks ?osmNode ?osmWay ?osmRel
 ORDER BY DESC(?sitelinks)
 LIMIT ${limit}
 `.trim();
@@ -88,18 +83,22 @@ LIMIT ${limit}
   let lastErr: string | undefined;
 
   for (const threshold of [4, 1]) {
+    let querySucceeded200 = false;
     try {
       const sparql = buildQuery(threshold);
       const res = await scheduleProviderRequest('wikidata', 450, () =>
         fetchWithTimeoutAndRetry(
-          `${sparqlUrl}?format=json&query=${encodeURIComponent(sparql)}`,
+          sparqlUrl,
           {
+            method: 'POST',
             headers: {
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
               Accept: 'application/sparql-results+json',
               'User-Agent': 'SmartTravelPlanner/1.0 (https://smarttravelplanner.local)',
             },
+            body: `format=json&query=${encodeURIComponent(sparql)}`,
           },
-          { timeoutMs: 11000, maxRetries: 1 }
+          { timeoutMs: 10500, maxRetries: 1, retryOnTimeout: false }
         )
       );
 
@@ -107,8 +106,13 @@ LIMIT ${limit}
         const parsedErr = await parseJsonResponseSafely<any>(res, 'Wikidata SPARQL Error', sparqlUrl);
         lastErr = parsedErr.ok
           ? `Wikidata SPARQL returned HTTP ${res.status}`
-          : `Wikidata SPARQL returned HTTP ${res.status} (${parsedErr.kind})`;
-        continue;
+          : `Wikidata SPARQL returned HTTP ${res.status} (${parsedErr.kind}): ${parsedErr.preview.slice(0, 120)}`;
+        console.info('[Wikidata SPARQL] Endpoint unavailable; falling back to other sources', {
+          endpoint: sparqlUrl,
+          status: res.status,
+          error: lastErr,
+        });
+        break; // Do not escalate to heavier query if Wikidata returned HTTP error
       }
 
       const parsed = await parseJsonResponseSafely<{
@@ -117,10 +121,9 @@ LIMIT ${limit}
             place?: { value: string };
             placeLabel?: { value: string };
             placeDescription?: { value: string };
-            placeAltLabel?: { value: string };
             coord?: { value: string };
             sitelinks?: { value: string };
-            primaryType?: { value: string };
+            typeLabel?: { value: string };
             osmNode?: { value: string };
             osmWay?: { value: string };
             osmRel?: { value: string };
@@ -130,17 +133,19 @@ LIMIT ${limit}
 
       if (!parsed.ok) {
         lastErr = parsed.error;
-        continue;
+        break;
       }
-      const data = parsed.data;
 
-      const seenQids = new Set<string>();
+      querySucceeded200 = true;
+      const data = parsed.data;
+      const seenQids = new Set<string>(candidates.map((c) => c.externalId));
+
       for (const row of data.results?.bindings || []) {
         const name = (row.placeLabel?.value || '').trim();
         if (!name || /^Q\d+$/.test(name)) continue;
 
         const desc = (row.placeDescription?.value || '').trim();
-        const typeLabel = (row.primaryType?.value || '').trim();
+        const typeLabel = (row.typeLabel?.value || '').trim();
         if (EXCLUDE_TITLE_RX.test(`${name} ${desc} ${typeLabel}`)) continue;
 
         const pt = row.coord?.value ? parseWktPoint(row.coord.value) : null;
@@ -149,13 +154,6 @@ LIMIT ${limit}
         const qid = (row.place?.value?.split('/').pop() || '').toUpperCase();
         if (!qid || seenQids.has(qid)) continue;
         seenQids.add(qid);
-
-        const altNames = row.placeAltLabel?.value
-          ? row.placeAltLabel.value
-              .split(',')
-              .map((s) => s.trim())
-              .filter((s) => s && s.toLowerCase() !== name.toLowerCase())
-          : [];
 
         const osmCompositeRaw = row.osmWay?.value
           ? `way/${row.osmWay.value}`
@@ -174,7 +172,7 @@ LIMIT ${limit}
 
         candidates.push({
           name,
-          alternateNames: altNames,
+          alternateNames: [],
           description: desc || `${name} (${typeLabel || category})`,
           country: resolveCountryName(center.country, expectedCountryCode),
           countryCode: expectedCountryCode,
@@ -204,9 +202,15 @@ LIMIT ${limit}
         });
       }
 
-      if (candidates.length >= 10) break;
+      if (candidates.length >= 6 || !querySucceeded200) break;
     } catch (err: any) {
       lastErr = `Wikidata SPARQL error: ${err?.message || 'timeout'}`;
+      console.info('[Wikidata SPARQL] Skipped after timeout/network error; falling back to other sources', {
+        endpoint: sparqlUrl,
+        city: center.name,
+        error: lastErr,
+      });
+      break;
     }
   }
 

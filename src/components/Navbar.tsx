@@ -82,27 +82,27 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-2xs transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
+    <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-2xs transition-all">
+      <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-2 xl:gap-4">
         {/* 1. Smart Travel Planner Logo and Name on the Far Left */}
         <div
           onClick={handleGoHome}
-          className="flex items-center gap-2.5 cursor-pointer shrink-0 select-none group"
+          className="flex items-center gap-2 cursor-pointer shrink-0 select-none group"
           title="Smart Travel Planner Home"
         >
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-blue-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform duration-200">
-            <Compass className="w-5 h-5 text-white group-hover:rotate-45 transition-transform duration-300" />
+          <div className="w-8 h-8 xl:w-10 xl:h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-blue-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform duration-200">
+            <Compass className="w-4 h-4 xl:w-5 xl:h-5 text-white group-hover:rotate-45 transition-transform duration-300" />
           </div>
           <div className="flex flex-col justify-center leading-tight">
             <div className="flex items-center gap-1">
-              <span className="font-extrabold text-sm sm:text-base text-slate-900 tracking-tight font-heading">
+              <span className="font-extrabold text-xs sm:text-sm xl:text-base text-slate-900 tracking-tight font-heading whitespace-nowrap">
                 Smart Travel
               </span>
-              <span className="font-extrabold text-sm sm:text-base text-blue-600 font-heading">
+              <span className="font-extrabold text-xs sm:text-sm xl:text-base text-blue-600 font-heading whitespace-nowrap">
                 Planner
               </span>
             </div>
-            <span className="text-[10px] text-slate-400 font-medium hidden sm:block">
+            <span className="text-[10px] text-slate-400 font-medium hidden 2xl:block">
               Trip & Budget Platform
             </span>
           </div>
@@ -110,18 +110,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* 2 & 3. Navigation Items Horizontally in Requested Sequence:
             Home → Explore → AI Trip Planner → Budget Management → Route Map → Weather Updates → Synopsis → Login → Get Started */}
-        <nav className="hidden xl:flex items-center gap-1 2xl:gap-1.5 flex-1 justify-center px-2">
+        <nav
+          aria-label="Main navigation"
+          className="hidden lg:flex items-center gap-0.5 xl:gap-1 2xl:gap-1.5 flex-1 justify-center px-1 xl:px-2 min-w-0"
+        >
           {/* Item 1: Home */}
           <button
             type="button"
             onClick={handleGoHome}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-current={activeTab === 'landing' ? 'page' : undefined}
+            className={`flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'landing'
                 ? 'bg-blue-50 text-blue-600 font-bold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
-            <Home className={`w-4 h-4 shrink-0 ${activeTab === 'landing' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <Home className={`w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 ${activeTab === 'landing' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Home</span>
           </button>
 
@@ -129,9 +133,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={handleGoExplore}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-colors cursor-pointer"
+            className="flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-colors cursor-pointer"
           >
-            <Compass className="w-4 h-4 shrink-0 text-slate-400" />
+            <Compass className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 text-slate-400" />
             <span>Explore</span>
           </button>
 
@@ -139,13 +143,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => handleNavClick('planner')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-current={activeTab === 'planner' ? 'page' : undefined}
+            className={`flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'planner'
                 ? 'bg-blue-50 text-blue-600 font-bold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
-            <Calendar className={`w-4 h-4 shrink-0 ${activeTab === 'planner' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <Calendar className={`w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 ${activeTab === 'planner' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>AI Trip Planner</span>
           </button>
 
@@ -153,13 +158,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => handleNavClick('budget')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-current={activeTab === 'budget' ? 'page' : undefined}
+            className={`flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'budget'
                 ? 'bg-blue-50 text-blue-600 font-bold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
-            <IndianRupee className={`w-4 h-4 shrink-0 ${activeTab === 'budget' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <IndianRupee className={`w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 ${activeTab === 'budget' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Budget Management</span>
           </button>
 
@@ -167,13 +173,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => handleNavClick('map')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-current={activeTab === 'map' ? 'page' : undefined}
+            className={`flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'map'
                 ? 'bg-blue-50 text-blue-600 font-bold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
-            <MapPin className={`w-4 h-4 shrink-0 ${activeTab === 'map' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <MapPin className={`w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 ${activeTab === 'map' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Route Map</span>
           </button>
 
@@ -181,13 +188,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={() => handleNavClick('weather')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+            aria-current={activeTab === 'weather' ? 'page' : undefined}
+            className={`flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'weather'
                 ? 'bg-blue-50 text-blue-600 font-bold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
           >
-            <CloudSun className={`w-4 h-4 shrink-0 ${activeTab === 'weather' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <CloudSun className={`w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 ${activeTab === 'weather' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Weather Updates</span>
           </button>
 
@@ -195,25 +203,25 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             type="button"
             onClick={handleSynopsisClick}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200/60 transition-colors cursor-pointer"
+            className="flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200/60 transition-colors cursor-pointer"
             title="Academic Project Synopsis & Team Details"
           >
-            <Award className="w-4 h-4 shrink-0 text-indigo-600" />
+            <Award className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 text-indigo-600" />
             <span>Synopsis</span>
           </button>
         </nav>
 
         {/* Items 8 & 9: Login → Get Started (or User Session when Authenticated) */}
-        <div className="hidden xl:flex items-center gap-2 shrink-0">
+        <div className="hidden lg:flex items-center gap-1.5 xl:gap-2 shrink-0">
           {!isLoggedIn ? (
             <>
               {/* Item 8: Login */}
               <button
                 type="button"
                 onClick={handleLoginClick}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 xl:gap-1.5 px-2 xl:px-3 py-1.5 text-[11px] xl:text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
-                <LogIn className="w-4 h-4 shrink-0 text-slate-500" />
+                <LogIn className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 text-slate-500" />
                 <span>Login</span>
               </button>
 
@@ -221,9 +229,9 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={handleGetStartedClick}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-teal-500 hover:from-blue-700 hover:to-teal-600 text-white text-xs font-semibold shadow-sm shadow-blue-500/20 transition-all cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 xl:gap-1.5 px-2.5 xl:px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-teal-500 hover:from-blue-700 hover:to-teal-600 text-white text-[11px] xl:text-xs font-semibold shadow-sm shadow-blue-500/20 transition-all cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="w-4 h-4 shrink-0 text-white" />
+                <Sparkles className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 text-white" />
                 <span>Get Started</span>
               </button>
             </>
@@ -306,7 +314,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Mobile Hamburger Menu Toggle Button */}
-        <div className="flex xl:hidden items-center gap-2">
+        <div className="flex lg:hidden items-center gap-2">
           {!isLoggedIn ? (
             <button
               type="button"
@@ -331,6 +339,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer focus:outline-none"
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="w-5 h-5 text-slate-900" /> : <Menu className="w-5 h-5 text-slate-900" />}
           </button>
@@ -339,7 +348,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Responsive Hamburger Mobile Drawer (Preserving the Exact Sequence) */}
       {mobileMenuOpen && (
-        <div className="xl:hidden border-t border-slate-200 bg-white/98 backdrop-blur-md px-4 pt-3 pb-5 space-y-1 shadow-lg animate-fade-in">
+        <div className="lg:hidden border-t border-slate-200 bg-white/98 backdrop-blur-md px-4 pt-3 pb-5 space-y-1 shadow-lg animate-fade-in">
           {/* Sequence Item 1: Home */}
           <button
             type="button"

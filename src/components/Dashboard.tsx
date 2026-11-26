@@ -23,12 +23,14 @@ import { formatINR } from '../utils/currency';
 
 interface DashboardProps {
   onNavigate: (tab: string, trip?: Trip) => void;
+  onTripDeleted?: (tripId: string) => void;
   onShowToast: (type: 'success' | 'error' | 'info', title: string, message: string) => void;
   onOpenSynopsis: () => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
   onNavigate,
+  onTripDeleted,
   onShowToast,
   onOpenSynopsis,
 }) => {
@@ -51,10 +53,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
         setTrips(userTrips);
         setExpenses(userExpenses);
 
-        // Fetch live weather for the first trip destination or Paris
-        const mainDest = userTrips.length > 0 ? userTrips[0].destination : 'Paris, France';
-        const wData = await fetchLiveWeather(mainDest);
-        setWeather(wData);
+        // Fetch live weather for the first trip destination or Udaipur
+        const mainDest = userTrips.length > 0 ? userTrips[0].destination : 'Udaipur';
+        try {
+          const wData = await fetchLiveWeather(mainDest, {
+            startDate: userTrips[0]?.startDate,
+            endDate: userTrips[0]?.endDate,
+          });
+          setWeather(wData);
+        } catch (weatherErr) {
+          console.warn('Dashboard live weather unavailable:', weatherErr);
+          setWeather(null);
+        }
       } catch (err) {
         console.warn('Dashboard data sync notice:', err);
       } finally {
@@ -68,8 +78,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     e.stopPropagation();
     if (!confirm('Are you sure you want to remove this trip?')) return;
     try {
-      await deleteTrip(tripId, isGuest);
+      await deleteTrip(tripId, isGuest, userId);
       setTrips((prev) => prev.filter((t) => t.id !== tripId));
+      onTripDeleted?.(tripId);
       onShowToast('info', 'Trip Removed', 'Trip deleted from your collection.');
     } catch {
       onShowToast('error', 'Error', 'Failed to delete trip.');
@@ -177,16 +188,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {/* Weather Snapshot */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex items-center justify-between">
+        <div
+          onClick={() => onNavigate('weather')}
+          className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex items-center justify-between cursor-pointer hover:border-blue-300 transition-colors"
+        >
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Live Weather Snapshot
             </span>
             <div className="text-2xl font-extrabold text-slate-900 font-heading mt-1">
-              {weather ? `${weather.temp}°C` : '19°C'}
+              {loading
+                ? '...'
+                : weather && weather.temp !== null
+                ? `${weather.temp}°C`
+                : 'Unavailable'}
             </div>
-            <p className="text-[11px] text-slate-400 mt-1 truncate max-w-[130px]">
-              {weather?.city || 'Paris, France'}
+            <p className="text-[11px] text-slate-400 mt-1 truncate max-w-[140px]">
+              {loading
+                ? 'Fetching Open-Meteo...'
+                : weather?.city || 'Open-Meteo unavailable'}
             </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
@@ -317,7 +337,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
                 <button
                   onClick={() => onNavigate('weather')}
-                  className="text-xs text-blue-600 hover:text-blue-700 font-semibold"
+                  className="text-xs text-blue-600 hover:text-blue-700 font-semibold cursor-pointer"
                 >
                   Forecast ↗
                 </button>
@@ -326,10 +346,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-50 to-teal-50/50 border border-blue-100 flex items-center justify-between">
                 <div>
                   <div className="text-3xl font-extrabold text-slate-900 font-heading">
-                    {weather.temp}°C
+                    {weather.temp !== null ? `${weather.temp}°C` : 'N/A'}
                   </div>
                   <p className="text-xs text-blue-700 font-medium mt-0.5">{weather.condition}</p>
-                  <p className="text-[11px] text-slate-400">Wind: {weather.windSpeed} km/h • Humidity: {weather.humidity}%</p>
+                  <p className="text-[11px] text-slate-400">
+                    Wind: {weather.windSpeed !== null ? `${weather.windSpeed} km/h` : 'N/A'} • Humidity:{' '}
+                    {weather.humidity !== null ? `${weather.humidity}%` : 'N/A'}
+                  </p>
                 </div>
                 <CloudSun className="w-10 h-10 text-blue-500" />
               </div>

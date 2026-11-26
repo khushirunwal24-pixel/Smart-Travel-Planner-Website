@@ -209,7 +209,7 @@ export async function fetchWithTimeoutAndRetry(
       }
       if (isAbort) {
         const timeoutErr = new Error(
-          `Request to ${url} timed out after ${timeoutMs}ms`
+          `Request to ${sanitizeUrlForLog(url)} timed out after ${timeoutMs}ms`
         );
         timeoutErr.name = 'TimeoutError';
         throw timeoutErr;
@@ -221,7 +221,16 @@ export async function fetchWithTimeoutAndRetry(
 
   throw lastError instanceof Error
     ? lastError
-    : new Error(`Request failed after ${maxRetries + 1} attempts: ${url}`);
+    : new Error(`Request failed after ${maxRetries + 1} attempts: ${sanitizeUrlForLog(url)}`);
+}
+
+export function sanitizeUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl.split('?')[0].slice(0, 160);
+  }
 }
 
 export type SafeJsonFailureKind =
@@ -271,8 +280,8 @@ export async function parseJsonResponseSafely<T = any>(
     rawText = await res.text();
   } catch (err: any) {
     const errorMsg = `${contextLabel} failed reading response body (HTTP ${res.status}, Content-Type: ${contentType}): ${err?.message || 'read error'}`;
-    console.warn(`[${contextLabel}] Body read error`, {
-      endpoint: endpointUrl || res.url || 'unknown',
+    console.info(`[${contextLabel}] Body read error`, {
+      endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
       status: res.status,
       contentType,
       error: err?.message,
@@ -291,8 +300,8 @@ export async function parseJsonResponseSafely<T = any>(
   const preview = buildSafeBodyPreview(rawText);
 
   if (!trimmed) {
-    console.warn(`[${contextLabel}] Empty response body`, {
-      endpoint: endpointUrl || res.url || 'unknown',
+    console.info(`[${contextLabel}] Empty response body`, {
+      endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
       status: res.status,
       contentType,
       preview: '(empty)',
@@ -328,8 +337,8 @@ export async function parseJsonResponseSafely<T = any>(
       lowerPreview.includes('timeout') ||
       lowerPreview.includes('gateway');
 
-    console.warn(`[${contextLabel}] Non-JSON (${kind.toUpperCase()}) response`, {
-      endpoint: endpointUrl || res.url || 'unknown',
+    console.info(`[${contextLabel}] Non-JSON (${kind.toUpperCase()}) response`, {
+      endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
       status: res.status,
       contentType,
       preview,
@@ -350,8 +359,8 @@ export async function parseJsonResponseSafely<T = any>(
   try {
     const parsed = JSON.parse(trimmed) as T & { remark?: string; elements?: unknown[] };
     if (!parsed || typeof parsed !== 'object') {
-      console.warn(`[${contextLabel}] Unexpected JSON primitive`, {
-        endpoint: endpointUrl || res.url || 'unknown',
+      console.info(`[${contextLabel}] Unexpected JSON primitive`, {
+        endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
         status: res.status,
         contentType,
         preview,
@@ -384,8 +393,8 @@ export async function parseJsonResponseSafely<T = any>(
       if (isOverpassErr) {
         const isTimeout = remarkLower.includes('timed out') || remarkLower.includes('timeout');
         const isRateLimited = remarkLower.includes('rate') || remarkLower.includes('too many');
-        console.warn(`[${contextLabel}] Overpass JSON remark error`, {
-          endpoint: endpointUrl || res.url || 'unknown',
+        console.info(`[${contextLabel}] Overpass JSON remark error`, {
+          endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
           status: res.status,
           contentType,
           remark: parsed.remark.slice(0, 220),
@@ -422,8 +431,8 @@ export async function parseJsonResponseSafely<T = any>(
       lowerPreview.includes('timed out') ||
       lowerPreview.includes('timeout');
 
-    console.warn(`[${contextLabel}] JSON parse failed (${kind})`, {
-      endpoint: endpointUrl || res.url || 'unknown',
+    console.info(`[${contextLabel}] JSON parse failed (${kind})`, {
+      endpoint: sanitizeUrlForLog(endpointUrl || res.url || 'unknown'),
       status: res.status,
       contentType,
       parseError: err?.message,

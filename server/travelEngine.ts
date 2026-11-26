@@ -1150,7 +1150,8 @@ function deduplicateAttractions(items: DiscoveredAttraction[]): DiscoveredAttrac
 
 async function discoverFromWikidataAndWikipedia(
   center: GeoCoordinates,
-  radiusMeters: number
+  radiusMeters: number,
+  options?: { skipWikidata?: boolean }
 ): Promise<{
   attractions: DiscoveredAttraction[];
   endpointUsed: string;
@@ -1318,10 +1319,12 @@ LIMIT 55
     }
   };
 
-  await runWikidataQuery(2);
-  // If dense filter yielded very few on a smaller destination, relax sitelinks threshold to 1
-  if (deduplicateAttractions(collected).length < 6) {
-    await runWikidataQuery(1);
+  if (!options?.skipWikidata) {
+    await runWikidataQuery(2);
+    // If dense filter yielded very few on a smaller destination, relax sitelinks threshold to 1
+    if (wikidataSucceeded && deduplicateAttractions(collected).length < 6) {
+      await runWikidataQuery(1);
+    }
   }
 
   // Supplement with Wikipedia GeoSearch (fast <1s) when Wikidata returns < 16 deduplicated places or failed
@@ -1396,10 +1399,15 @@ LIMIT 55
           }
         }
       } else {
+        const parsedErr = await parseJsonResponseSafely<any>(res, 'Wikipedia GeoSearch Error', wikiEndpoint);
+        const msg = parsedErr.ok
+          ? `Wikipedia GeoSearch returned HTTP ${res.status}`
+          : `Wikipedia GeoSearch returned HTTP ${res.status} (${parsedErr.kind}): ${parsedErr.preview.slice(0, 120)}`;
+        console.info('[Wikipedia GeoSearch] HTTP error; continuing fallback', { endpoint: wikiEndpoint, status: res.status, message: msg });
         attempts.push({
           endpoint: wikiEndpoint,
           status: res.status,
-          message: `Wikipedia GeoSearch returned HTTP ${res.status}`,
+          message: msg,
         });
       }
     } catch (err: any) {
@@ -2568,16 +2576,31 @@ export async function discoverAttractionsForDestination(input: {
         });
       }
 
-      // Secondary Wikipedia GeoSearch supplement if primary providers combined gave < 10 places
-      if (batchCandidates.length + existingMongo.length < 10) {
-        const legacyWiki = await legacyWikiFn(destGeo, radius).catch(() => ({
+      // Secondary Wikipedia GeoSearch supplement when Overpass + Wikidata yielded < 10 places or total pool < 10
+      const needWikiSupplement =
+        batchCandidates.length + existingMongo.length < 10 ||
+        (osmRes.candidates.length === 0 && wdRes.candidates.length < 8);
+      if (needWikiSupplement) {
+        const legacyWiki = await (legacyWikiFn as any)(destGeo, radius, {
+          skipWikidata: true,
+        }).catch(() => ({
           attractions: [] as DiscoveredAttraction[],
           endpointUsed: '',
           source: 'wikipedia-geosearch',
           attempts: [] as EndpointAttempt[],
         }));
         attempts.push(...legacyWiki.attempts);
-        if (legacyWiki.endpointUsed) fallbacksTried.push(legacyWiki.endpointUsed);
+        if (legacyWiki.endpointUsed) {
+          activeSources.add('wikidata');
+          if (!fallbacksTried.includes(legacyWiki.endpointUsed)) {
+            fallbacksTried.push(legacyWiki.endpointUsed);
+          }
+          attempts.push({
+            endpoint: legacyWiki.endpointUsed,
+            status: 200,
+            message: `Wikipedia GeoSearch returned ${legacyWiki.attractions.length} places`,
+          });
+        }
 
         const iso2 = resolveCountryCode(destGeo.country, undefined);
         for (const a of legacyWiki.attractions) {
@@ -2599,6 +2622,15 @@ export async function discoverAttractionsForDestination(input: {
             confidence: 0.7,
           });
         }
+      }
+
+      const failedAttempts = attempts.filter((a) => a.status !== 200);
+      if (failedAttempts.length > 0) {
+        console.info('[Attraction Discovery] Provider fallback summary', {
+          destination: destGeo.displayName,
+          succeeded: attempts.filter((a) => a.status === 200).map((a) => a.endpoint),
+          failed: failedAttempts.map((a) => ({ endpoint: a.endpoint, status: a.status, message: a.message.slice(0, 140) })),
+        });
       }
 
       if (batchCandidates.length > 0) {

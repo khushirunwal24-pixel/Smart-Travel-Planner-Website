@@ -1,6 +1,7 @@
 import { GeoCoordinates } from '../../../src/types/index.js';
 import {
   fetchWithTimeoutAndRetry,
+  parseJsonResponseSafely,
   scheduleProviderRequest,
   SOURCE_LICENCE_SPECS,
 } from '../httpClient.js';
@@ -52,21 +53,35 @@ export async function fetchOpenTripMapAttractions(
     );
 
     if (!res.ok) {
+      const parsedErr = await parseJsonResponseSafely<any>(res, 'OpenTripMap Error', url);
       return {
         enabled: true,
         candidates: [],
-        notice: `OpenTripMap returned HTTP ${res.status}`,
+        notice: parsedErr.ok
+          ? `OpenTripMap returned HTTP ${res.status}`
+          : `OpenTripMap returned HTTP ${res.status} (${parsedErr.kind})`,
       };
     }
 
-    const items = (await res.json()) as Array<{
-      xid: string;
-      name: string;
-      kinds?: string;
-      wikidata?: string;
-      rate?: number;
-      point?: { lat: number; lon: number };
-    }>;
+    const parsed = await parseJsonResponseSafely<
+      Array<{
+        xid: string;
+        name: string;
+        kinds?: string;
+        wikidata?: string;
+        rate?: number;
+        point?: { lat: number; lon: number };
+      }>
+    >(res, 'OpenTripMap', url);
+
+    if (!parsed.ok) {
+      return {
+        enabled: true,
+        candidates: [],
+        notice: parsed.error,
+      };
+    }
+    const items = parsed.data;
 
     const spec = SOURCE_LICENCE_SPECS.opentripmap;
     const countryCode = resolveCountryCode(center.country, undefined);

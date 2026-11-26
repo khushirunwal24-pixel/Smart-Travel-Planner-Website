@@ -986,6 +986,13 @@ app.use('/api/*', (req, res) => {
   });
 });
 
+app.use('/api', (req, res) => {
+  return res.status(404).json({
+    error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    code: 'NOT_FOUND',
+  });
+});
+
 // Guarantee any middleware error (e.g. malformed JSON body) under /api returns JSON instead of Express HTML
 app.use(
   '/api',
@@ -1010,7 +1017,13 @@ async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     app.use(express.static(path.join(__dirname, 'dist')));
     app.get('*', (req, res) => {
-      res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+      if (req.path === '/api' || req.path.startsWith('/api/')) {
+        return res.status(404).json({
+          error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+          code: 'NOT_FOUND',
+        });
+      }
+      return res.sendFile(path.join(__dirname, 'dist', 'index.html'));
     });
   } else {
     const { createServer: createViteServer } = await import('vite');

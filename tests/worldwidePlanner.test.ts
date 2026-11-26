@@ -710,4 +710,31 @@ test('11. Server discovery cache never caches failures, serves cached verified p
   assert.ok(staleFallbackRes.coverageNotice?.includes('Retry Discovery'));
 });
 
+test('12. API routes and vercel.json SPA rewrite never return HTTP 200 HTML for /api requests', async () => {
+  const vercelCfg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
+  );
+  const spaRewrite = (vercelCfg.rewrites || []).find((r: any) => r.destination === '/index.html');
+  assert.ok(spaRewrite, 'Expected SPA rewrite in vercel.json');
+  assert.ok(
+    String(spaRewrite.source).includes('(?!api'),
+    `SPA rewrite "${spaRewrite.source}" must exclude /api paths`
+  );
+
+  for (const apiPath of ['/api', '/api/', '/api/does-not-exist']) {
+    const r = await fetch(`${baseUrl}${apiPath}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    });
+    assert.equal(r.status, 404, `Expected 404 JSON for ${apiPath}`);
+    assert.ok(
+      (r.headers.get('content-type') || '').includes('application/json'),
+      `Expected application/json for ${apiPath}`
+    );
+    const body = (await r.json()) as any;
+    assert.equal(body.code, 'NOT_FOUND');
+  }
+});
+
+
 

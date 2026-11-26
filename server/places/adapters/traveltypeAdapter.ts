@@ -91,11 +91,11 @@ export async function fetchTravelTypeAttractions(
 
       if (!res.ok) {
         const parsedErr = await parseJsonResponseSafely<any>(res, 'TravelType Error', url);
-        errors.push(
-          parsedErr.ok
-            ? `TravelType HTTP ${res.status} for ${url}`
-            : `TravelType HTTP ${res.status} (${parsedErr.kind}) for ${url}`
-        );
+        const errMsg = parsedErr.ok
+          ? `TravelType HTTP ${res.status} for ${url}`
+          : `TravelType HTTP ${res.status} (${parsedErr.kind}) for ${url}: ${parsedErr.preview.slice(0, 120)}`;
+        console.info('[TravelType Adapter] Non-OK response; falling back', { endpoint: url, status: res.status, error: errMsg });
+        errors.push(errMsg);
         continue;
       }
 
@@ -133,7 +133,9 @@ export async function fetchTravelTypeAttractions(
       // If city= already returned rich verified local POIs, skip extra q= call to respect rate limit
       if (collected.size >= 15) break;
     } catch (err: any) {
-      errors.push(`TravelType request failed: ${err?.message || 'network error'}`);
+      const msg = `TravelType request failed: ${err?.message || 'network error'}`;
+      console.info('[TravelType Adapter] Request unavailable; falling back', { endpoint: url, error: msg });
+      errors.push(msg);
     }
   }
 

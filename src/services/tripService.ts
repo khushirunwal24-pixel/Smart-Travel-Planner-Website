@@ -8,274 +8,202 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { Trip, Itinerary, Expense, DayItinerary } from '../types';
 
-// In-memory / localStorage cache for guest mode
-const GUEST_TRIPS_KEY = 'stp_guest_trips';
-const GUEST_ITINERARIES_KEY = 'stp_guest_itineraries';
-const GUEST_EXPENSES_KEY = 'stp_guest_expenses';
+const TRIPS_STORAGE_KEY = 'stp_trips_store_v2';
+const ITINERARIES_STORAGE_KEY = 'stp_itineraries_store_v2';
+const EXPENSES_STORAGE_KEY = 'stp_expenses_store_v2';
+const SELECTED_TRIP_KEY = 'stp_selected_trip_by_user_v2';
+const LEGACY_TRIPS_KEY = 'stp_guest_trips';
+const LEGACY_ITINERARIES_KEY = 'stp_guest_itineraries';
+const LEGACY_EXPENSES_KEY = 'stp_guest_expenses';
+const LEGACY_PURGED_FLAG = 'stp_legacy_demo_purged_v2';
+const ITINERARY_META_KEY = 'stp_itinerary_meta_v1';
 
-function getLocalData<T>(key: string, defaultValue: T[]): T[] {
+const LEGACY_DEMO_TRIP_IDS = new Set(['demo_trip_paris', 'demo_trip_tokyo']);
+const LEGACY_DEMO_ITINERARY_IDS = new Set(['itinerary_demo_trip_paris']);
+const LEGACY_DEMO_EXPENSE_IDS = new Set([
+  'exp_paris_1',
+  'exp_paris_2',
+  'exp_paris_3',
+  'exp_paris_4',
+  'exp_paris_5',
+]);
+
+// In-memory storage fallback for Node/SSR test environments
+const memoryStorage = new Map<string, string>();
+
+function readRawStorage(key: string): string | null {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : defaultValue;
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(key);
+    }
   } catch {
-    return defaultValue;
+    // Fallback to memoryStorage below
   }
+  return memoryStorage.get(key) ?? null;
 }
 
-function setLocalData<T>(key: string, data: T[]) {
+function writeRawStorage(key: string, value: string): void {
   try {
-    localStorage.setItem(key, JSON.stringify(data));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+      return;
+    }
   } catch (e) {
     console.error('Local storage save failed:', e);
   }
+  memoryStorage.set(key, value);
 }
 
-// Initial demo seed data for an instant rich experience (in INR)
-const SEED_TRIPS: Trip[] = [
-  {
-    id: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'Parisian Lights & Culture Discovery',
-    startLocation: 'Mumbai, India',
-    destination: 'Paris, France',
-    startDate: '2026-12-10',
-    endDate: '2026-12-14',
-    travelers: 2,
-    budget: 150000,
-    travelPreferences: 'Historical, Food, Relaxation, Photography',
-    travelMode: 'flight',
-    accommodation: 'Boutique Hotel in Le Marais',
-    status: 'active',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'demo_trip_tokyo',
-    userId: 'guest_traveler_101',
-    title: 'Tokyo Neon & Ancient Temples Expedition',
-    startLocation: 'New Delhi, India',
-    destination: 'Tokyo, Japan',
-    startDate: '2027-03-15',
-    endDate: '2027-03-21',
-    travelers: 1,
-    budget: 240000,
-    travelPreferences: 'Food, Adventure, Shopping, Culture',
-    travelMode: 'flight',
-    accommodation: 'Modern High-Rise in Shinjuku',
-    status: 'planning',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+function removeRawStorage(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore
+  }
+  memoryStorage.delete(key);
+}
 
-const SEED_ITINERARY_PARIS: Itinerary = {
-  id: 'itinerary_demo_trip_paris',
-  tripId: 'demo_trip_paris',
-  userId: 'guest_traveler_101',
-  destination: 'Paris, France',
-  totalDays: 4,
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
-  days: [
-    {
-      dayNumber: 1,
-      theme: 'Arrival, Iconic Eiffel Tower & Seine Sunset Cruise',
-      description: 'Check into your boutique room, stroll through Champ de Mars, and experience the Eiffel Tower illumination.',
-      estimatedCost: 15000,
-      locations: [
-        {
-          name: 'Eiffel Tower & Trocadéro Gardens',
-          description: 'Ascend to the summit observation deck for breathtaking views of the Paris skyline.',
-          visitingTime: '10:00 AM – 1:00 PM',
-          cost: 3000,
-          recommendedActivity: 'High-speed elevator ride to Summit & photography from Trocadéro fountains',
-          foodSuggestion: 'Warm butter croissants & café crème at Café de l’Homme',
-          estimatedDistance: 'Central 7th arrondissement',
-          lat: 48.8584,
-          lng: 2.2945,
-        },
-        {
-          name: 'Musée d’Orsay & Left Bank Stroll',
-          description: 'Marvel at masterpieces by Monet, Van Gogh, and Renoir inside the opulent Beaux-Arts railway station.',
-          visitingTime: '2:30 PM – 5:30 PM',
-          cost: 1500,
-          recommendedActivity: 'Impressionist gallery walk & clock face balcony photo',
-          foodSuggestion: 'Classic Croque Monsieur and fresh citron pressé on Rue de Bac',
-          estimatedDistance: '2.4 km along the Seine riverside',
-          lat: 48.8599,
-          lng: 2.3266,
-        },
-        {
-          name: 'Bateaux Parisiens Twilight River Cruise',
-          description: 'Glide under the romantic Pont Alexandre III as historic monuments light up the night.',
-          visitingTime: '7:30 PM – 9:30 PM',
-          cost: 1800,
-          recommendedActivity: 'Open-air panoramic boat tour with audio guide and champagne',
-          foodSuggestion: 'Dinner at Le Comptoir du Relais: Duck Confit & Crème Brûlée',
-          estimatedDistance: '1.8 km from Orsay pier',
-          lat: 48.8596,
-          lng: 2.2965,
-        },
-      ],
-    },
-    {
-      dayNumber: 2,
-      theme: 'Louvre Treasury, Palais-Royal & Historic Le Marais',
-      description: 'Discover centuries of royal art followed by charming artisan lanes and vintage boutiques.',
-      estimatedCost: 16500,
-      locations: [
-        {
-          name: 'The Louvre Museum & Glass Pyramid',
-          description: 'Explore the world’s greatest art collection, including the Mona Lisa and Venus de Milo.',
-          visitingTime: '9:30 AM – 1:30 PM',
-          cost: 2000,
-          recommendedActivity: 'Curated wing tour & photo by the I.M. Pei glass pyramid',
-          foodSuggestion: 'Artisan Baguette sandwich with Comté cheese in Tuileries Garden',
-          estimatedDistance: '1st Arrondissement',
-          lat: 48.8606,
-          lng: 2.3376,
-        },
-        {
-          name: 'Palais-Royal Columns & Jardin',
-          description: 'Wander between Daniel Buren’s striped modern columns and tranquil shaded arcades.',
-          visitingTime: '2:30 PM – 4:30 PM',
-          cost: 0,
-          recommendedActivity: 'Courtyard stroll, coffee at Café Kitsuné & fountain relaxation',
-          foodSuggestion: 'Specialty flat white and matcha pastries',
-          estimatedDistance: '0.6 km north of Louvre',
-          lat: 48.8648,
-          lng: 2.3372,
-        },
-        {
-          name: 'Place des Vosges & Le Marais Bistros',
-          description: 'Oldest planned square in Paris with pink brick vaulted arcades and lively evening terraces.',
-          visitingTime: '6:00 PM – 9:30 PM',
-          cost: 4500,
-          recommendedActivity: 'Gallery browsing, Victor Hugo house, and wine bar hopping',
-          foodSuggestion: 'World-famous warm pita falafel at L’As du Fallafel followed by Berthillon gelato',
-          estimatedDistance: '2.1 km east to 4th Arrondissement',
-          lat: 48.8554,
-          lng: 2.3654,
-        },
-      ],
-    },
-    {
-      dayNumber: 3,
-      theme: 'Montmartre Artists, Sacré-Cœur & Bohemian Cafés',
-      description: 'Ascend the cobblestone hill of Montmartre to see panoramic vistas and painter studios.',
-      estimatedCost: 12000,
-      locations: [
-        {
-          name: 'Sacré-Cœur Basilica & Dome',
-          description: 'The shimmering white basilica crowned atop the city’s highest hill.',
-          visitingTime: '10:00 AM – 1:00 PM',
-          cost: 800,
-          recommendedActivity: 'Climbing dome steps for 360° Paris skyline and bell tower view',
-          foodSuggestion: 'Warm crepes suzette and cider from a rustic Montmartre crêperie',
-          estimatedDistance: '18th Arrondissement hilltop',
-          lat: 48.8867,
-          lng: 2.3431,
-        },
-        {
-          name: 'Place du Tertre & Le Mur des Je T’aime',
-          description: 'Vibrant artist square where portraitists paint en plein air; visit the Wall of Love.',
-          visitingTime: '2:00 PM – 5:00 PM',
-          cost: 2500,
-          recommendedActivity: 'Custom caricature portrait & exploring quaint Rue de l’Abreuvoir',
-          foodSuggestion: 'Traditional French Onion Soup gratinated with Gruyère',
-          estimatedDistance: '0.4 km scenic cobblestone walk',
-          lat: 48.8865,
-          lng: 2.3408,
-        },
-        {
-          name: 'Moulin Rouge & Pigalle Cabaret District',
-          description: 'Experience the electric evening ambiance of legendary Parisian entertainment.',
-          visitingTime: '7:30 PM – 10:30 PM',
-          cost: 6500,
-          recommendedActivity: 'Cabaret show or cocktail evening at a retro speakeasy',
-          foodSuggestion: 'Steak Frites with secret herb butter sauce at Le Relais de Venise',
-          estimatedDistance: '1.1 km down the hill',
-          lat: 48.8841,
-          lng: 2.3323,
-        },
-      ],
-    },
-  ],
-};
+export function clearTripStorageForTests(): void {
+  memoryStorage.clear();
+  for (const key of [
+    TRIPS_STORAGE_KEY,
+    ITINERARIES_STORAGE_KEY,
+    EXPENSES_STORAGE_KEY,
+    SELECTED_TRIP_KEY,
+    LEGACY_TRIPS_KEY,
+    LEGACY_ITINERARIES_KEY,
+    LEGACY_EXPENSES_KEY,
+    LEGACY_PURGED_FLAG,
+    ITINERARY_META_KEY,
+  ]) {
+    removeRawStorage(key);
+  }
+}
 
-const SEED_EXPENSES_PARIS: Expense[] = [
-  {
-    id: 'exp_paris_1',
-    tripId: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'High Speed Train / Flight Tickets',
-    amount: 28500,
-    category: 'Transport',
-    date: '2026-12-10',
-    notes: 'Transit tickets from departure hub',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'exp_paris_2',
-    tripId: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'Le Marais Boutique Hotel Deposit',
-    amount: 52000,
-    category: 'Accommodation',
-    date: '2026-12-10',
-    notes: '3 nights stay with courtyard breakfast',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'exp_paris_3',
-    tripId: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'Eiffel Tower Summit & Louvre Museum Passes',
-    amount: 9200,
-    category: 'Activities',
-    date: '2026-12-11',
-    notes: 'Fast-track priority entry tickets',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'exp_paris_4',
-    tripId: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'Seine River Twilight Dinner & Wine',
-    amount: 12000,
-    category: 'Food',
-    date: '2026-12-11',
-    notes: 'Romantic dinner on Left Bank',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'exp_paris_5',
-    tripId: 'demo_trip_paris',
-    userId: 'guest_traveler_101',
-    title: 'Artisan Perfume & French Macarons',
-    amount: 7100,
-    category: 'Shopping',
-    date: '2026-12-12',
-    notes: 'Ladurée gift box and boutique scent',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+/**
+ * Migrate any real user-created records from v1 guest keys while stripping out
+ * the old hardcoded Paris/Tokyo demo seed entries.
+ */
+function migrateAndPurgeLegacyDemoDataOnce(): void {
+  if (readRawStorage(LEGACY_PURGED_FLAG) === 'true') return;
+
+  try {
+    const legacyTripsRaw = readRawStorage(LEGACY_TRIPS_KEY);
+    if (legacyTripsRaw && !readRawStorage(TRIPS_STORAGE_KEY)) {
+      const parsed = JSON.parse(legacyTripsRaw) as Trip[];
+      const realTrips = Array.isArray(parsed)
+        ? parsed.filter((t) => t && !LEGACY_DEMO_TRIP_IDS.has(t.id))
+        : [];
+      if (realTrips.length > 0) {
+        writeRawStorage(TRIPS_STORAGE_KEY, JSON.stringify(realTrips));
+      }
+    }
+
+    const legacyItRaw = readRawStorage(LEGACY_ITINERARIES_KEY);
+    if (legacyItRaw && !readRawStorage(ITINERARIES_STORAGE_KEY)) {
+      const parsed = JSON.parse(legacyItRaw) as Itinerary[];
+      const realIts = Array.isArray(parsed)
+        ? parsed.filter(
+            (it) =>
+              it &&
+              !LEGACY_DEMO_ITINERARY_IDS.has(it.id) &&
+              !LEGACY_DEMO_TRIP_IDS.has(it.tripId)
+          )
+        : [];
+      if (realIts.length > 0) {
+        writeRawStorage(ITINERARIES_STORAGE_KEY, JSON.stringify(realIts));
+      }
+    }
+
+    const legacyExpRaw = readRawStorage(LEGACY_EXPENSES_KEY);
+    if (legacyExpRaw && !readRawStorage(EXPENSES_STORAGE_KEY)) {
+      const parsed = JSON.parse(legacyExpRaw) as Expense[];
+      const realExps = Array.isArray(parsed)
+        ? parsed.filter(
+            (e) =>
+              e &&
+              !LEGACY_DEMO_EXPENSE_IDS.has(e.id) &&
+              !LEGACY_DEMO_TRIP_IDS.has(e.tripId)
+          )
+        : [];
+      if (realExps.length > 0) {
+        writeRawStorage(EXPENSES_STORAGE_KEY, JSON.stringify(realExps));
+      }
+    }
+  } catch {
+    // Ignore malformed legacy storage
+  }
+
+  writeRawStorage(LEGACY_PURGED_FLAG, 'true');
+}
+
+function getLocalData<T>(key: string): T[] {
+  migrateAndPurgeLegacyDemoDataOnce();
+  try {
+    const raw = readRawStorage(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function setLocalData<T>(key: string, data: T[]): void {
+  writeRawStorage(key, JSON.stringify(data));
+}
+
+function isLocalMode(userId: string, isGuest: boolean): boolean {
+  return isGuest || !userId || userId.startsWith('guest_');
+}
+
+export function getSelectedTripId(userId: string): string | null {
+  try {
+    const raw = readRawStorage(SELECTED_TRIP_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[userId] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSelectedTripId(userId: string, tripId: string | null): void {
+  try {
+    const raw = readRawStorage(SELECTED_TRIP_KEY);
+    const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+    if (tripId) {
+      map[userId] = tripId;
+    } else {
+      delete map[userId];
+    }
+    writeRawStorage(SELECTED_TRIP_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function sortTripsNewestFirst(trips: Trip[]): Trip[] {
+  return [...trips].sort((a, b) => {
+    const aMs = new Date(a.updatedAt || a.createdAt || 0).getTime();
+    const bMs = new Date(b.updatedAt || b.createdAt || 0).getTime();
+    return bMs - aMs;
+  });
+}
 
 // Trip Service APIs
 export async function getTrips(userId: string, isGuest = false): Promise<Trip[]> {
-  if (isGuest || userId.startsWith('guest_')) {
-    const list = getLocalData<Trip>(GUEST_TRIPS_KEY, SEED_TRIPS);
-    return list;
+  if (isLocalMode(userId, isGuest)) {
+    const list = getLocalData<Trip>(TRIPS_STORAGE_KEY).filter(
+      (t) => !t.userId || t.userId === userId
+    );
+    return sortTripsNewestFirst(list);
   }
 
   const tripsCollection = collection(db, 'trips');
@@ -283,18 +211,22 @@ export async function getTrips(userId: string, isGuest = false): Promise<Trip[]>
     const q = query(tripsCollection, where('userId', '==', userId));
     const snapshot = await getDocs(q);
     const trips = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Trip));
-    return trips;
+    return sortTripsNewestFirst(trips);
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.LIST, 'trips');
     } catch {
       // Diagnostic logged via handleFirestoreError
     }
-    return getLocalData<Trip>(GUEST_TRIPS_KEY, SEED_TRIPS);
+    const local = getLocalData<Trip>(TRIPS_STORAGE_KEY).filter((t) => t.userId === userId);
+    return sortTripsNewestFirst(local);
   }
 }
 
-export async function createTrip(trip: Omit<Trip, 'id' | 'createdAt' | 'updatedAt'>, isGuest = false): Promise<Trip> {
+export async function createTrip(
+  trip: Omit<Trip, 'id' | 'createdAt' | 'updatedAt'>,
+  isGuest = false
+): Promise<Trip> {
   const id = 'trip_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
   const now = new Date().toISOString();
   const newTrip: Trip = {
@@ -304,15 +236,17 @@ export async function createTrip(trip: Omit<Trip, 'id' | 'createdAt' | 'updatedA
     updatedAt: now,
   };
 
-  if (isGuest || trip.userId.startsWith('guest_')) {
-    const current = getLocalData<Trip>(GUEST_TRIPS_KEY, SEED_TRIPS);
-    setLocalData(GUEST_TRIPS_KEY, [newTrip, ...current]);
+  if (isLocalMode(trip.userId, isGuest)) {
+    const current = getLocalData<Trip>(TRIPS_STORAGE_KEY);
+    setLocalData(TRIPS_STORAGE_KEY, [newTrip, ...current]);
+    setSelectedTripId(trip.userId, newTrip.id);
     return newTrip;
   }
 
   const tripDocRef = doc(db, 'trips', id);
   try {
     await setDoc(tripDocRef, newTrip);
+    setSelectedTripId(trip.userId, newTrip.id);
     return newTrip;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `trips/${id}`);
@@ -320,39 +254,91 @@ export async function createTrip(trip: Omit<Trip, 'id' | 'createdAt' | 'updatedA
   }
 }
 
-export async function updateTrip(tripId: string, updates: Partial<Trip>, isGuest = false): Promise<void> {
+export async function updateTrip(
+  tripId: string,
+  updates: Partial<Trip>,
+  isGuest = false,
+  userId = ''
+): Promise<Trip | null> {
   const now = new Date().toISOString();
-  if (isGuest) {
-    const current = getLocalData<Trip>(GUEST_TRIPS_KEY, SEED_TRIPS);
-    const updated = current.map((t) => (t.id === tripId ? { ...t, ...updates, updatedAt: now } : t));
-    setLocalData(GUEST_TRIPS_KEY, updated);
-    return;
+  const effectiveUserId = updates.userId || userId;
+  const cleanUpdates: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(updates)) {
+    if (v !== undefined) {
+      cleanUpdates[k] = v;
+    }
+  }
+  if (typeof cleanUpdates.budget === 'number' && (!Number.isFinite(cleanUpdates.budget) || cleanUpdates.budget < 0)) {
+    cleanUpdates.budget = 0;
+  }
+
+  if (isLocalMode(effectiveUserId, isGuest)) {
+    const current = getLocalData<Trip>(TRIPS_STORAGE_KEY);
+    let updatedTrip: Trip | null = null;
+    const updated = current.map((t) => {
+      if (t.id === tripId) {
+        updatedTrip = { ...t, ...(cleanUpdates as Partial<Trip>), updatedAt: now };
+        return updatedTrip;
+      }
+      return t;
+    });
+    setLocalData(TRIPS_STORAGE_KEY, updated);
+    return updatedTrip;
   }
 
   const tripDocRef = doc(db, 'trips', tripId);
   try {
-    await updateDoc(tripDocRef, { ...updates, updatedAt: now });
+    await updateDoc(tripDocRef, { ...cleanUpdates, updatedAt: now });
+    const snap = await getDoc(tripDocRef);
+    return snap.exists() ? ({ id: snap.id, ...snap.data() } as Trip) : null;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `trips/${tripId}`);
+    return null;
   }
 }
 
-export async function deleteTrip(tripId: string, isGuest = false): Promise<void> {
-  if (isGuest) {
-    const current = getLocalData<Trip>(GUEST_TRIPS_KEY, SEED_TRIPS);
-    setLocalData(GUEST_TRIPS_KEY, current.filter((t) => t.id !== tripId));
+export async function deleteTrip(
+  tripId: string,
+  isGuest = false,
+  userId = ''
+): Promise<void> {
+  if (isLocalMode(userId, isGuest)) {
+    const currentTrips = getLocalData<Trip>(TRIPS_STORAGE_KEY);
+    const targetTrip = currentTrips.find((t) => t.id === tripId);
+    setLocalData(
+      TRIPS_STORAGE_KEY,
+      currentTrips.filter((t) => t.id !== tripId)
+    );
+
+    const currentIts = getLocalData<Itinerary>(ITINERARIES_STORAGE_KEY);
+    setLocalData(
+      ITINERARIES_STORAGE_KEY,
+      currentIts.filter((it) => it.tripId !== tripId)
+    );
+
+    const currentExps = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
+    setLocalData(
+      EXPENSES_STORAGE_KEY,
+      currentExps.filter((e) => e.tripId !== tripId)
+    );
+
+    const ownerId = userId || targetTrip?.userId || '';
+    if (ownerId && getSelectedTripId(ownerId) === tripId) {
+      setSelectedTripId(ownerId, null);
+    }
     return;
   }
 
   const tripDocRef = doc(db, 'trips', tripId);
   try {
     await deleteDoc(tripDocRef);
+    if (userId && getSelectedTripId(userId) === tripId) {
+      setSelectedTripId(userId, null);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `trips/${tripId}`);
   }
 }
-
-const ITINERARY_META_KEY = 'stp_itinerary_meta_v1';
 
 interface ItineraryExtraMeta {
   discoveredAttractions?: Itinerary['discoveredAttractions'];
@@ -361,7 +347,7 @@ interface ItineraryExtraMeta {
 
 function getItineraryMeta(tripId: string): ItineraryExtraMeta {
   try {
-    const raw = localStorage.getItem(ITINERARY_META_KEY);
+    const raw = readRawStorage(ITINERARY_META_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, ItineraryExtraMeta>;
     return parsed[tripId] || {};
@@ -372,9 +358,8 @@ function getItineraryMeta(tripId: string): ItineraryExtraMeta {
 
 function saveItineraryMeta(tripId: string, meta: ItineraryExtraMeta) {
   try {
-    const raw = localStorage.getItem(ITINERARY_META_KEY);
+    const raw = readRawStorage(ITINERARY_META_KEY);
     const parsed: Record<string, ItineraryExtraMeta> = raw ? JSON.parse(raw) : {};
-    // Strip heavy osmTags before caching in localStorage
     const compactAttractions = (meta.discoveredAttractions || []).map((a) => ({
       ...a,
       osmTags: {},
@@ -383,18 +368,22 @@ function saveItineraryMeta(tripId: string, meta: ItineraryExtraMeta) {
       discoveredAttractions: compactAttractions,
       budgetSummary: meta.budgetSummary,
     };
-    localStorage.setItem(ITINERARY_META_KEY, JSON.stringify(parsed));
+    writeRawStorage(ITINERARY_META_KEY, JSON.stringify(parsed));
   } catch {
     // Ignore storage quota issues
   }
 }
 
 // Itinerary Service APIs
-export async function getItinerary(tripId: string, userId: string, isGuest = false): Promise<Itinerary | null> {
+export async function getItinerary(
+  tripId: string,
+  userId: string,
+  isGuest = false
+): Promise<Itinerary | null> {
   const extraMeta = getItineraryMeta(tripId);
 
-  if (isGuest || userId.startsWith('guest_')) {
-    const list = getLocalData<Itinerary>(GUEST_ITINERARIES_KEY, [SEED_ITINERARY_PARIS]);
+  if (isLocalMode(userId, isGuest)) {
+    const list = getLocalData<Itinerary>(ITINERARIES_STORAGE_KEY);
     const found = list.find((it) => it.tripId === tripId);
     if (!found) return null;
     return {
@@ -435,7 +424,7 @@ export async function getItinerary(tripId: string, userId: string, isGuest = fal
     } catch {
       // Diagnostic logged via handleFirestoreError
     }
-    const list = getLocalData<Itinerary>(GUEST_ITINERARIES_KEY, [SEED_ITINERARY_PARIS]);
+    const list = getLocalData<Itinerary>(ITINERARIES_STORAGE_KEY);
     const found = list.find((it) => it.tripId === tripId);
     return found
       ? {
@@ -488,10 +477,10 @@ export async function saveItinerary(
     updatedAt: now,
   };
 
-  if (isGuest || userId.startsWith('guest_')) {
-    const list = getLocalData<Itinerary>(GUEST_ITINERARIES_KEY, [SEED_ITINERARY_PARIS]);
+  if (isLocalMode(userId, isGuest)) {
+    const list = getLocalData<Itinerary>(ITINERARIES_STORAGE_KEY);
     const filtered = list.filter((i) => i.tripId !== tripId);
-    setLocalData(GUEST_ITINERARIES_KEY, [itinerary, ...filtered]);
+    setLocalData(ITINERARIES_STORAGE_KEY, [itinerary, ...filtered]);
     return itinerary;
   }
 
@@ -513,32 +502,51 @@ export async function saveItinerary(
   }
 }
 
-// Expenses Service APIs
-export async function getExpenses(tripId: string, userId: string, isGuest = false): Promise<Expense[]> {
-  if (isGuest || userId.startsWith('guest_')) {
-    const list = getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
-    return list.filter((e) => e.tripId === tripId);
+// Expenses Service APIs (Strictly scoped by tripId + userId)
+export async function getExpenses(
+  tripId: string,
+  userId: string,
+  isGuest = false
+): Promise<Expense[]> {
+  if (!tripId) return [];
+
+  if (isLocalMode(userId, isGuest)) {
+    const list = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
+    return list.filter(
+      (e) => e.tripId === tripId && (!e.userId || e.userId === userId)
+    );
   }
 
   const expensesCol = collection(db, 'expenses');
   try {
-    const q = query(expensesCol, where('userId', '==', userId), where('tripId', '==', tripId));
+    const q = query(
+      expensesCol,
+      where('userId', '==', userId),
+      where('tripId', '==', tripId)
+    );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() } as Expense));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...d.data() } as Expense))
+      .filter((e) => e.tripId === tripId);
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.LIST, 'expenses');
     } catch {
       // Diagnostic logged via handleFirestoreError
     }
-    const list = getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
-    return list.filter((e) => e.tripId === tripId);
+    const list = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
+    return list.filter((e) => e.tripId === tripId && e.userId === userId);
   }
 }
 
-export async function getAllExpensesForUser(userId: string, isGuest = false): Promise<Expense[]> {
-  if (isGuest || userId.startsWith('guest_')) {
-    return getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
+export async function getAllExpensesForUser(
+  userId: string,
+  isGuest = false
+): Promise<Expense[]> {
+  if (isLocalMode(userId, isGuest)) {
+    return getLocalData<Expense>(EXPENSES_STORAGE_KEY).filter(
+      (e) => !e.userId || e.userId === userId
+    );
   }
 
   const expensesCol = collection(db, 'expenses');
@@ -552,7 +560,9 @@ export async function getAllExpensesForUser(userId: string, isGuest = false): Pr
     } catch {
       // Diagnostic logged via handleFirestoreError
     }
-    return getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
+    return getLocalData<Expense>(EXPENSES_STORAGE_KEY).filter(
+      (e) => e.userId === userId
+    );
   }
 }
 
@@ -560,18 +570,32 @@ export async function addExpense(
   expense: Omit<Expense, 'id' | 'createdAt' | 'updatedAt'>,
   isGuest = false
 ): Promise<Expense> {
+  const parsedAmount = Number(expense.amount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    throw new Error('Expense amount must be a positive number.');
+  }
+  const cleanTitle = String(expense.title || '').trim().slice(0, 150);
+  if (!cleanTitle) {
+    throw new Error('Expense title is required.');
+  }
   const id = 'exp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
   const now = new Date().toISOString();
   const newExp: Expense = {
-    ...expense,
+    tripId: expense.tripId,
+    userId: expense.userId,
+    title: cleanTitle,
+    amount: Math.round(parsedAmount * 100) / 100,
+    category: expense.category,
+    date: String(expense.date || now.split('T')[0]).trim(),
+    notes: String(expense.notes || '').trim().slice(0, 500),
     id,
     createdAt: now,
     updatedAt: now,
   };
 
-  if (isGuest || expense.userId.startsWith('guest_')) {
-    const current = getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
-    setLocalData(GUEST_EXPENSES_KEY, [newExp, ...current]);
+  if (isLocalMode(expense.userId, isGuest)) {
+    const current = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
+    setLocalData(EXPENSES_STORAGE_KEY, [newExp, ...current]);
     return newExp;
   }
 
@@ -588,31 +612,57 @@ export async function addExpense(
 export async function updateExpense(
   expenseId: string,
   updates: Partial<Expense>,
-  isGuest = false
+  isGuest = false,
+  userId = ''
 ): Promise<void> {
   const now = new Date().toISOString();
-  if (isGuest) {
-    const current = getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
+  const effectiveUserId = updates.userId || userId;
+  const cleanUpdates: Record<string, unknown> = {};
+  if (updates.title !== undefined) {
+    const cleanTitle = String(updates.title).trim().slice(0, 150);
+    if (!cleanTitle) throw new Error('Expense title is required.');
+    cleanUpdates.title = cleanTitle;
+  }
+  if (updates.amount !== undefined) {
+    const parsedAmount = Number(updates.amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      throw new Error('Expense amount must be a positive number.');
+    }
+    cleanUpdates.amount = Math.round(parsedAmount * 100) / 100;
+  }
+  if (updates.category !== undefined) cleanUpdates.category = updates.category;
+  if (updates.date !== undefined) cleanUpdates.date = String(updates.date).trim();
+  if (updates.notes !== undefined) cleanUpdates.notes = String(updates.notes).trim().slice(0, 500);
+
+  if (isLocalMode(effectiveUserId, isGuest)) {
+    const current = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
     setLocalData(
-      GUEST_EXPENSES_KEY,
-      current.map((e) => (e.id === expenseId ? { ...e, ...updates, updatedAt: now } : e))
+      EXPENSES_STORAGE_KEY,
+      current.map((e) =>
+        e.id === expenseId ? { ...e, ...(cleanUpdates as Partial<Expense>), updatedAt: now } : e
+      )
     );
     return;
   }
 
   const docRef = doc(db, 'expenses', expenseId);
   try {
-    await updateDoc(docRef, { ...updates, updatedAt: now });
+    await updateDoc(docRef, { ...cleanUpdates, updatedAt: now });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `expenses/${expenseId}`);
+    throw error;
   }
 }
 
-export async function deleteExpense(expenseId: string, isGuest = false): Promise<void> {
-  if (isGuest) {
-    const current = getLocalData<Expense>(GUEST_EXPENSES_KEY, SEED_EXPENSES_PARIS);
+export async function deleteExpense(
+  expenseId: string,
+  isGuest = false,
+  userId = ''
+): Promise<void> {
+  if (isLocalMode(userId, isGuest)) {
+    const current = getLocalData<Expense>(EXPENSES_STORAGE_KEY);
     setLocalData(
-      GUEST_EXPENSES_KEY,
+      EXPENSES_STORAGE_KEY,
       current.filter((e) => e.id !== expenseId)
     );
     return;

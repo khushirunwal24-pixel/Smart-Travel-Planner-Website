@@ -87,9 +87,20 @@ export interface ApiEndpointsConfig {
   openMeteoForecastUrl: string;
 }
 
+const API_BASE_URL = (
+  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) ||
+  ''
+)
+  .trim()
+  .replace(/\/$/, '');
+
+function buildApiUrl(path: string): string {
+  return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
+}
+
 export async function fetchDefaultApiConfig(): Promise<ApiEndpointsConfig> {
   try {
-    const res = await fetch('/api/config', {
+    const res = await fetch(buildApiUrl('/api/config'), {
       headers: { Accept: 'application/json' },
     });
     if (res.ok) {
@@ -126,9 +137,16 @@ export async function parseBackendResponse<T>(res: Response, contextLabel: strin
   const trimmed = rawText.trim();
   const bodyPreview = buildSafeResponsePreview(rawText);
 
+  const ctLower = contentType.toLowerCase();
+  const looksHtml =
+    ctLower.includes('text/html') || /^<!doctype\s+html|^<html\b/i.test(trimmed);
+  const looksXml =
+    !looksHtml && (ctLower.includes('xml') || /^<\?xml\b|^<osm\b|^<remark\b/i.test(trimmed));
+
+  // Never blindly parse HTML/XML or empty bodies as JSON
   let payload: any = null;
   let parseErrorMsg: string | null = null;
-  if (trimmed) {
+  if (trimmed && !looksHtml && !looksXml) {
     try {
       payload = JSON.parse(trimmed);
     } catch (err: any) {
@@ -137,18 +155,14 @@ export async function parseBackendResponse<T>(res: Response, contextLabel: strin
     }
   }
 
-  const ctLower = contentType.toLowerCase();
-  const looksHtml =
-    ctLower.includes('text/html') || /^<!doctype\s+html|^<html\b/i.test(trimmed);
-  const looksXml =
-    !looksHtml && (ctLower.includes('xml') || /^<\?xml\b|^<osm\b/i.test(trimmed));
-
   if (!payload || typeof payload !== 'object') {
     console.error(`[${contextLabel}] Unexpected non-JSON response`, {
       url: res.url || 'unknown',
       status: res.status,
       contentType,
-      parseError: parseErrorMsg || (trimmed ? 'non-object JSON value' : 'empty body'),
+      parseError:
+        parseErrorMsg ||
+        (looksHtml ? 'HTML response received' : looksXml ? 'XML response received' : trimmed ? 'non-object JSON value' : 'empty body'),
       bodyPreview: bodyPreview || '(empty)',
     });
   }
@@ -282,7 +296,7 @@ export async function discoverRealAttractions(params: {
 
   let res: Response;
   try {
-    res = await fetch('/api/discover-attractions', {
+    res = await fetch(buildApiUrl('/api/discover-attractions'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -319,7 +333,7 @@ export async function generateItineraryFromSelected(
 ): Promise<ItineraryGenerationResponse> {
   let res: Response;
   try {
-    res = await fetch('/api/generate-selected-itinerary', {
+    res = await fetch(buildApiUrl('/api/generate-selected-itinerary'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -363,7 +377,7 @@ export async function generateRealItinerary(
 
   let res: Response;
   try {
-    res = await fetch('/api/generate-itinerary', {
+    res = await fetch(buildApiUrl('/api/generate-itinerary'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -511,7 +525,7 @@ export async function searchWorldwidePlaces(params: {
   if (params.page) usp.set('page', String(params.page));
   if (params.limit) usp.set('limit', String(params.limit));
 
-  const res = await fetch(`/api/places/search?${usp.toString()}`, {
+  const res = await fetch(buildApiUrl(`/api/places/search?${usp.toString()}`), {
     headers: { Accept: 'application/json' },
   });
   const data = await parseBackendResponse<{

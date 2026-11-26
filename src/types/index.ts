@@ -232,11 +232,13 @@ export interface UserProfile {
 export interface DailyForecast {
   date: string;
   dayName: string;
-  maxTemp: number;
-  minTemp: number;
+  maxTemp: number | null;
+  minTemp: number | null;
   condition: string;
-  precipitationChance: number;
+  precipitationChance: number | null;
   weatherCode: number;
+  available?: boolean;
+  unavailableReason?: string;
 }
 
 export interface WeatherData {
@@ -244,15 +246,20 @@ export interface WeatherData {
   country?: string;
   lat?: number;
   lng?: number;
-  temp: number;
-  feelsLike: number;
+  temp: number | null;
+  feelsLike: number | null;
   condition: string;
   weatherCode: number;
-  humidity: number;
-  windSpeed: number;
-  uvIndex: number;
+  humidity: number | null;
+  windSpeed: number | null;
+  uvIndex: number | null;
   forecast: DailyForecast[];
-  source: 'live' | 'fallback';
+  requestedStartDate?: string;
+  requestedEndDate?: string;
+  unavailableDates?: string[];
+  forecastNotice?: string;
+  forecastWindow?: { minDate: string; maxDate: string };
+  source: 'open-meteo';
 }
 
 export interface RouteSegmentResult {

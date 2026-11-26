@@ -35,16 +35,16 @@ const osmEndpointCooldownUntil = new Map<string, number>();
 
 export function getOsmOverpassSettings() {
   const isVercel = process.env.VERCEL === '1';
-  const rawTimeout = Number(process.env.OVERPASS_TIMEOUT_MS || (isVercel ? 5500 : 6500));
+  const rawTimeout = Number(process.env.OVERPASS_TIMEOUT_MS || (isVercel ? 6500 : 8500));
   const rawRetries = Number(process.env.OVERPASS_MAX_RETRIES ?? 1);
   const rawBackoff = Number(process.env.OVERPASS_RETRY_BASE_MS || 500);
-  const rawChainBudget = Number(process.env.OVERPASS_CHAIN_BUDGET_MS || (isVercel ? 16500 : 19500));
+  const rawChainBudget = Number(process.env.OVERPASS_CHAIN_BUDGET_MS || (isVercel ? 18500 : 24000));
 
   const timeoutMs = Number.isFinite(rawTimeout)
     ? Math.max(3000, Math.min(25000, Math.round(rawTimeout)))
     : isVercel
-    ? 5500
-    : 6500;
+    ? 6500
+    : 8500;
   const maxRetries = Number.isFinite(rawRetries)
     ? Math.max(0, Math.min(3, Math.round(rawRetries)))
     : 1;
@@ -54,8 +54,8 @@ export function getOsmOverpassSettings() {
   const chainBudgetMs = Number.isFinite(rawChainBudget)
     ? Math.max(timeoutMs, Math.min(27000, Math.round(rawChainBudget)))
     : isVercel
-    ? 16500
-    : 19500;
+    ? 18500
+    : 24000;
 
   return { timeoutMs, maxRetries, baseBackoffMs, chainBudgetMs };
 }
@@ -259,6 +259,7 @@ out center ${limit};
           Date.now() + Math.min(120_000, Math.max(5_000, retryAfterMs))
         );
         const msg = `HTTP ${res.status} rate limit (Retry-After: ${retryAfterSec}s)`;
+        console.info('[Overpass Adapter] Mirror rate limited; trying fallback', { endpoint, status: res.status, retryAfterSec });
         errors.push(`${endpoint}: ${msg}`);
         attempts.push({
           endpoint,
@@ -275,6 +276,11 @@ out center ${limit};
         const msg = parsedErr.ok
           ? `HTTP ${res.status}`
           : `HTTP ${res.status} (${parsedErr.kind}): ${parsedErr.preview.slice(0, 120)}`;
+        console.info('[Overpass Adapter] Mirror HTTP error; trying fallback', {
+          endpoint,
+          status: res.status,
+          preview: parsedErr.ok ? '' : parsedErr.preview.slice(0, 160),
+        });
         errors.push(`${endpoint}: ${msg}`);
         attempts.push({ endpoint, status: res.status, message: msg });
         continue;
@@ -413,6 +419,11 @@ out center ${limit};
       const msg = isTimeout
         ? `Timed out after ${attemptTimeoutMs}ms`
         : err?.message || 'Network error';
+      console.info('[Overpass Adapter] Mirror unavailable; trying next fallback', {
+        endpoint,
+        status: isTimeout ? 'timeout' : 'network-error',
+        message: msg,
+      });
       errors.push(`${endpoint}: ${msg}`);
       attempts.push({
         endpoint,
