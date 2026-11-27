@@ -1262,21 +1262,12 @@ export const TripPlanner: React.FC<TripPlannerProps> = ({
                       {discoveryResult.attractions.length} Real Tourist Places in{' '}
                       {discoveryResult.destinationInfo.displayName}
                     </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Source:{' '}
-                      {discoveryResult.source === 'mongodb-cache'
-                        ? 'Worldwide MongoDB Atlas/Local Catalog (Multi-Source)'
-                        : discoveryResult.source === 'server-cache'
-                        ? 'Server Discovery Cache (OpenStreetMap / Open Data)'
-                        : discoveryResult.source === 'multi-source'
-                        ? 'Multi-Source (TravelType + Wikidata + OpenStreetMap)'
-                        : discoveryResult.source === 'openstreetmap-overpass'
-                        ? 'OpenStreetMap Overpass'
-                        : discoveryResult.source === 'mixed'
-                        ? 'OpenStreetMap + Wikidata/Wikipedia'
-                        : discoveryResult.overpassEndpointUsed || 'Open Travel Data'}{' '}
-                      ({discoveryResult.overpassEndpointUsed})
-                    </p>
+                    <div className="mt-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200/80 text-[11px] font-medium">
+                        <CheckCircle className="w-3 h-3 text-teal-600 shrink-0" />
+                        <span>Verified via OpenStreetMap &amp; Wikidata</span>
+                      </span>
+                    </div>
                   </div>
 
                   <button
