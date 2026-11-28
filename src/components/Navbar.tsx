@@ -199,7 +199,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>Weather Updates</span>
           </button>
 
-          
+          {/* Item 7: Synopsis */}
+  
         </nav>
 
         {/* Items 8 & 9: Login → Get Started (or User Session when Authenticated) */}
