@@ -199,16 +199,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>Weather Updates</span>
           </button>
 
-          {/* Item 7: Synopsis */}
-          <button
-            type="button"
-            onClick={handleSynopsisClick}
-            className="flex items-center gap-1 xl:gap-1.5 px-1.5 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200/60 transition-colors cursor-pointer"
-            title="Academic Project Synopsis & Team Details"
-          >
-            <Award className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0 text-indigo-600" />
-            <span>Synopsis</span>
-          </button>
+          
         </nav>
 
         {/* Items 8 & 9: Login → Get Started (or User Session when Authenticated) */}

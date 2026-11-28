@@ -43,26 +43,7 @@ export const Footer: React.FC<FooterProps> = ({
               routes, manage expenses, and provide live weather forecasts from one unified workspace.
             </p>
 
-            {/* Academic Project Credits Badge */}
-            <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/80 max-w-sm">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-semibold text-teal-400 flex items-center gap-1">
-                  <Award className="w-3.5 h-3.5" /> Mini Project Synopsis
-                </span>
-                <button
-                  onClick={onOpenSynopsis}
-                  className="text-[11px] text-blue-400 hover:text-blue-300 underline font-medium cursor-pointer"
-                >
-                  View Details
-                </button>
-              </div>
-              <p className="text-xs text-slate-200 font-medium">
-                Developer: <span className="text-white font-semibold">Garima Runwal</span> (Roll No: 24036142)
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Project Mentor: <span className="text-slate-300">Mrs. Akanksha Gupta</span>
-              </p>
-            </div>
+            
           </div>
 
           {/* Col 3: Navigation */}
@@ -193,12 +174,7 @@ export const Footer: React.FC<FooterProps> = ({
                 Data Licensing & Attribution
               </button>
             )}
-            <button
-              onClick={onOpenSynopsis}
-              className="text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              Academic Synopsis
-            </button>
+           
           </div>
         </div>
       </div>

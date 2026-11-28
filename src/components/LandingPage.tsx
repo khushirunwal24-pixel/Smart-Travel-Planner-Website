@@ -543,28 +543,7 @@ export const LandingPage: React.FC<LandingProps> = ({
         </div>
       </section>
 
-      {/* Academic Project Synopsis Callout */}
-      <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-blue-600 via-indigo-600 to-teal-500 text-white shadow-xl flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="space-y-2 text-center sm:text-left">
-            <span className="inline-block px-3 py-1 rounded-full bg-white/20 text-xs font-semibold backdrop-blur-md">
-              Academic Mini Project Synopsis
-            </span>
-            <h3 className="text-xl sm:text-2xl font-bold font-heading">
-              Smart Travel Planner Architecture
-            </h3>
-            <p className="text-xs text-blue-100 max-w-lg">
-              Designed & Developed by <span className="font-semibold text-white">Garima Runwal</span> (Roll No: 24036142) under the guidance of Mentor <span className="font-semibold text-white">Mrs. Akanksha Gupta</span>.
-            </p>
-          </div>
-          <button
-            onClick={onOpenSynopsis}
-            className="px-6 py-3 rounded-2xl bg-white text-blue-900 font-bold text-xs hover:bg-blue-50 shadow-lg transition-colors shrink-0 cursor-pointer"
-          >
-            Read Project Synopsis
-          </button>
-        </div>
-      </section>
+      
     </div>
   );
 };
