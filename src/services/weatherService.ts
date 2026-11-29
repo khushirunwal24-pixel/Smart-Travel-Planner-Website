@@ -215,13 +215,12 @@ export async function fetchLiveWeather(
 
   // 2. Query Open-Meteo Forecast API (16-day verified horizon + current conditions)
   let data: any;
-  try {
-    const weatherUrl =
-      `${forecastEndpoint}?latitude=${latitude}&longitude=${longitude}` +
-      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
-      `&current_weather=true` +
-      `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max` +
-      `&forecast_days=16&timezone=auto`;
+  try {const weatherUrl =
+   `${forecastEndpoint}?latitude=${latitude}&longitude=${longitude}` +
+   `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+   `&current_weather=true` +
+   `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,relative_humidity_2m_mean` +
+   `&forecast_days=16&timezone=auto`;
     const weatherRes = await fetch(weatherUrl, { headers: { Accept: 'application/json' } });
     data = await parseOpenMeteoJson(weatherRes, 'Open-Meteo Forecast');
   } catch (err) {
@@ -259,7 +258,7 @@ export async function fetchLiveWeather(
       : typeof data?.daily?.weathercode?.[0] === 'number'
       ? data.daily.weathercode[0]
       : 0;
-
+  
   const rawWind =
     typeof current?.wind_speed_10m === 'number'
       ? current.wind_speed_10m
@@ -270,6 +269,8 @@ export async function fetchLiveWeather(
   const rawHumidity =
     typeof current?.relative_humidity_2m === 'number'
       ? Math.round(current.relative_humidity_2m)
+      : typeof data?.daily?.relative_humidity_2m_mean?.[0] === 'number'
+      ? Math.round(data.daily.relative_humidity_2m_mean[0])
       : null;
 
   const rawFeelsLike =
